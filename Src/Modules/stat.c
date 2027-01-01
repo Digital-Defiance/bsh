@@ -201,7 +201,7 @@ stattimeprint(time_t tim, long nsecs, char *outbuf, int flags)
 	    /* -r -s together: "unix_secs (brightdate)" */
 	    strcat(outbuf, " (");
 	    if (timefmt_is_custom)
-		ztrftime(outbuf + strlen(outbuf), 40, timefmt,
+		ztrftime(outbuf + strlen(outbuf), PATH_MAX - DIGBUFSIZE - 10, timefmt,
 			 (flags & STF_GMT) ? gmtime(&tim) : localtime(&tim),
 			 nsecs);
 	    else
@@ -212,7 +212,7 @@ stattimeprint(time_t tim, long nsecs, char *outbuf, int flags)
     } else if (flags & STF_STRING) {
 	/* -s with custom -F: traditional strftime rendering */
 	if (timefmt_is_custom)
-	    ztrftime(outbuf, 40, timefmt,
+	    ztrftime(outbuf, PATH_MAX - DIGBUFSIZE - 10, timefmt,
 		     (flags & STF_GMT) ? gmtime(&tim) : localtime(&tim),
 		     nsecs);
 	else
@@ -483,7 +483,8 @@ bin_stat(char *name, char **args, Options ops, UNUSED(int func))
 		    ops->ind['s'] = 1;
 		    break;
 		} else {
-		    zwarnnam(name, "bad option: -%c", *arg);
+		    convchar_t warg = unmeta_one(arg, NULL);
+		    zwarnnam(name, "bad option: -%c", warg);
 		    return 1;
 		}
 	    }

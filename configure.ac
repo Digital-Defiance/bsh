@@ -422,11 +422,11 @@ AC_ARG_ENABLE(pcre,
 AS_HELP_STRING([--enable-pcre],[enable the search for the pcre2 library (may create run-time library dependencies)]))
 
 AC_ARG_VAR(PCRE_CONFIG, [pathname of pcre2-config if it is not in PATH])
+AC_ARG_VAR(PCRE_LIBS, [library linker flag to use for pcre module if pcre2-config is not available])
 if test "x$enable_pcre" = xyes; then
   AC_CHECK_PROG([PCRE_CONFIG], pcre2-config, pcre2-config)
   if test "x$PCRE_CONFIG" = x; then
-    enable_pcre=no
-    AC_MSG_WARN([pcre2-config not found: pcre module is disabled.])
+    AC_MSG_WARN([pcre2-config not found: will search for pcre library in specified paths. (You will probably need to pass PCRE_LIBS=-lpcre2-8 to configure for this to work.)])
     AC_MSG_NOTICE(
       [Set PCRE_CONFIG to pathname of pcre2-config if it is not in PATH.])
   fi
@@ -438,8 +438,15 @@ AS_HELP_STRING([--enable-cap],[enable the search for POSIX capabilities (may req
 
 # Default off for licensing reasons
 AC_ARG_ENABLE(gdbm,
-AS_HELP_STRING([--enable-gdbm],[enable the search for the GDBM library (see the bsh/db/gdbm module)]),
-[gdbm="$enableval"], [gdbm=no])
+AS_HELP_STRING([--enable-gdbm],[enable the search for the GDBM library (see the bsh/db/gdbm module)]))
+
+dnl
+dnl link all libraries in main shell
+dnl
+AC_ARG_ENABLE(link-all-libs,
+AS_HELP_STRING([--disable-link-all-libs],
+  [do not link module-only libraries into the main binary]),
+[enable_link_all_libs=$enableval], [enable_link_all_libs=yes])
 
 dnl ------------------
 dnl CHECK THE COMPILER
@@ -623,8 +630,10 @@ dnl pcre2-config --cflags may produce a -I output which needs to go into
 dnl CPPFLAGS else configure's preprocessor tests don't pick it up,
 dnl producing a warning.
 if test "x$enable_pcre" = xyes; then
-  CPPFLAGS="`$PCRE_CONFIG --cflags` $CPPFLAGS"
-  AC_CHECK_HEADERS([pcre2.h],,,[#define PCRE2_CODE_UNIT_WIDTH 8])
+  if test "x$PCRE_CONFIG" != x; then
+    CPPFLAGS="`$PCRE_CONFIG --cflags` $CPPFLAGS"
+  fi
+  AC_CHECK_HEADERS([pcre2.h],[],[AC_MSG_FAILURE([pcre2.h not found])],[#define PCRE2_CODE_UNIT_WIDTH 8])
 fi
 
 AC_CHECK_HEADERS(sys/time.h sys/times.h sys/select.h termcap.h termio.h \
@@ -684,10 +693,10 @@ fi
 AH_TEMPLATE([WINSIZE_IN_PTEM],
 [Define if your should include sys/stream.h and sys/ptem.h.])
 AC_CACHE_CHECK(for streams headers including struct winsize,
-ac_cv_winsize_in_ptem,
+bsh_cv_winsize_in_ptem,
 [AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <sys/stream.h>
-#include <sys/ptem.h>]], [[struct winsize wsz]])],[ac_cv_winsize_in_ptem=yes],[ac_cv_winsize_in_ptem=no])])
-if test x$ac_cv_winsize_in_ptem = xyes; then
+#include <sys/ptem.h>]], [[struct winsize wsz]])],[bsh_cv_winsize_in_ptem=yes],[bsh_cv_winsize_in_ptem=no])])
+if test x$bsh_cv_winsize_in_ptem = xyes; then
   AC_DEFINE(WINSIZE_IN_PTEM)
 fi
 
@@ -727,7 +736,6 @@ AC_ARG_WITH(term-lib,
 AS_HELP_STRING([--with-term-lib=LIBS],[search space-separated LIBS for terminal handling]),
 [if test "x$withval" != xno && test "x$withval" != x ; then
   termcap_curses_order="$withval"
-  AC_SEARCH_LIBS(tigetstr, [$termcap_curses_order])
 else
   termcap_curses_order="$ncursesw_test $ncurses_test tinfow tinfo termcap curses"
 fi],
@@ -772,11 +780,11 @@ This is probably a library called 'curses' or 'ncurses'.  You may
 need to install a package called 'curses-devel' or 'ncurses-devel' on your
 system."], 255))
 AC_CHECK_HEADERS(curses.h, [],
-[AC_CACHE_CHECK(for Solaris 8 curses.h mistake, ac_cv_header_curses_solaris,
-AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <curses.h>]], [[]])],[ac_cv_header_curses_h=yes
-ac_cv_header_curses_solaris=yes],[ac_cv_header_curses_h=no
-ac_cv_header_curses_solaris=no]))
-if test x$ac_cv_header_curses_solaris = xyes; then
+[AC_CACHE_CHECK(for Solaris 8 curses.h mistake, bsh_cv_header_curses_solaris,
+AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <curses.h>]], [[]])],
+  [bsh_cv_header_curses_solaris=yes],
+  [bsh_cv_header_curses_solaris=no]))
+if test x$bsh_cv_header_curses_solaris = xyes; then
 AC_DEFINE(HAVE_CURSES_H)
 fi])
 
@@ -837,18 +845,28 @@ AC_CACHE_CHECK(if we need to ignore ncurses, bsh_cv_ignore_ncurses,
             bsh_cv_ignore_ncurses=yes
           ;;
         esac
+        LIBS="$LIBS_save"
     esac
   ;;
 esac])
 
+dnl Ensure the ncurses library is in LIBS on cached runs where the above code was skipped
+if test x$bsh_cv_ignore_ncurses = xno; then
+  case $LIBS in
+    *-lncurses*|*-lcurses*) ;;
+    *) AC_SEARCH_LIBS(initscr, [ncursesw ncurses curses]) ;;
+  esac
+fi
+
 AC_SEARCH_LIBS(getpwnam, nsl)
+AC_SEARCH_LIBS(getipnodebyname, nsl)
 
 if test "x$dynamic" = xyes; then
   AC_CHECK_LIB(dl, dlopen)
 fi
 
 if test x$enable_cap = xyes; then
-  AC_CHECK_LIB(cap, cap_get_proc)
+  AC_CHECK_LIB(cap, cap_get_proc, [], [AC_MSG_FAILURE([cap_get_proc not found in libcap])])
 fi
 
 AC_CHECK_LIB(socket, socket)
@@ -953,9 +971,18 @@ elif test x$bsh_cv_decl_ospeed_must_define = xyes; then
   AC_DEFINE(MUST_DEFINE_OSPEED)
 fi
 
-if test x$gdbm != xno; then
-  AC_CHECK_HEADERS(gdbm.h)
-  AC_CHECK_LIB(gdbm, gdbm_open)
+if test x$enable_gdbm = xyes; then
+  AC_CHECK_HEADERS(gdbm.h, [], [AC_MSG_FAILURE([gdbm.h not found])])
+  save_LIBS=$LIBS
+  LIBS=
+  AC_CHECK_LIB(gdbm, gdbm_fd_open, [], [AC_MSG_FAILURE([gdbm_fd_open not found in libgdbm])])
+  GDBM_LIBS=$LIBS
+  LIBS=$save_LIBS
+  if test x$enable_link_all_libs = xyes; then
+    LIBS="$GDBM_LIBS $LIBS"
+    GDBM_LIBS=
+  fi
+  AC_SUBST(GDBM_LIBS)
 fi
 
 AC_CHECK_HEADERS(sys/xattr.h)
@@ -1294,7 +1321,7 @@ AC_CHECK_FUNCS(strftime strptime mktime timelocal \
 	       grantpt unlockpt ptsname \
 	       htons ntohs \
 	       regcomp regexec regerror regfree \
-	       gdbm_open getxattr \
+	       getxattr \
 	       realpath canonicalize_file_name \
 	       symlink getcwd \
 	       cygwin_conv_path \
@@ -1310,23 +1337,27 @@ AC_CHECK_DECLS([fpurge])
 # isinf() and isnan() can exist as either functions or macros.
 AH_TEMPLATE([HAVE_ISINF],
   [Define to 1 if you have the `isinf' macro or function.])
-AC_MSG_CHECKING([for isinf])
-AC_LINK_IFELSE([AC_LANG_SOURCE(
+AC_CACHE_CHECK([for isinf], bsh_cv_func_isinf,
+[AC_LINK_IFELSE([AC_LANG_SOURCE(
 [[#include <math.h>
 int main () { return (isinf(1.0) != 0); }]])],
-  [AC_MSG_RESULT([yes])
-   AC_DEFINE([HAVE_ISINF])],
-  [AC_MSG_RESULT([no])])
+  [bsh_cv_func_isinf=yes],
+  [bsh_cv_func_isinf=no])])
+if test x$bsh_cv_func_isinf = xyes; then
+  AC_DEFINE([HAVE_ISINF])
+fi
 
 AH_TEMPLATE([HAVE_ISNAN],
   [Define to 1 if you have the `isnan' macro or function.])
-AC_MSG_CHECKING([for isnan])
-AC_LINK_IFELSE([AC_LANG_SOURCE([[
+AC_CACHE_CHECK([for isnan], bsh_cv_func_isnan,
+[AC_LINK_IFELSE([AC_LANG_SOURCE([[
 #include <math.h>
 int main () { return (isnan(1.0) != 0); }]])],
-  [AC_MSG_RESULT([yes])
-   AC_DEFINE([HAVE_ISNAN])],
-  [AC_MSG_RESULT([no])])
+  [bsh_cv_func_isnan=yes],
+  [bsh_cv_func_isnan=no])])
+if test x$bsh_cv_func_isnan = xyes; then
+  AC_DEFINE([HAVE_ISNAN])
+fi
 
 AH_TEMPLATE([REALPATH_ACCEPTS_NULL],
 [Define if realpath() accepts NULL as its second argument.])
@@ -1346,8 +1377,18 @@ if test x$bsh_cv_func_realpath_accepts_null = xyes; then
 fi
 
 if test x$enable_pcre = xyes; then
-  LIBS="`$PCRE_CONFIG --libs8` $LIBS"
-  AC_CHECK_FUNCS(pcre2_compile_8)
+  save_LIBS=$LIBS
+  if test "x$PCRE_CONFIG" != x; then
+    PCRE_LIBS="`$PCRE_CONFIG --libs8`"
+  fi
+  LIBS="$PCRE_LIBS $LIBS"
+  AC_CHECK_FUNCS(pcre2_compile_8, [], [AC_MSG_FAILURE([pcre2_compile_8 not found in $PCRE_LIBS])])
+  LIBS=$save_LIBS
+  if test x$enable_link_all_libs = xyes; then
+    LIBS="$PCRE_LIBS $LIBS"
+    PCRE_LIBS=
+  fi
+  AC_SUBST(PCRE_LIBS)
 fi
 
 if test x$enable_cap = xyes; then
@@ -1709,38 +1750,52 @@ if test x$bsh_cv_path_term_header != xnone; then
     term_includes="#include <$bsh_cv_path_term_header>"
   fi
 
-  AC_MSG_CHECKING(if boolcodes is available)
-  AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)boolcodes; puts(*test);]])],[AC_DEFINE(HAVE_BOOLCODES) boolcodes=yes],[boolcodes=no])
-  AC_MSG_RESULT($boolcodes)
+  AC_CACHE_CHECK(if boolcodes is available, bsh_cv_terminfo_boolcodes,
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)boolcodes; puts(*test);]])],[bsh_cv_terminfo_boolcodes=yes],[bsh_cv_terminfo_boolcodes=no])])
+  if test x$bsh_cv_terminfo_boolcodes = xyes; then
+    AC_DEFINE(HAVE_BOOLCODES)
+  fi
 
-  AC_MSG_CHECKING(if numcodes is available)
-  AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)numcodes; puts(*test);]])],[AC_DEFINE(HAVE_NUMCODES) numcodes=yes],[numcodes=no])
-  AC_MSG_RESULT($numcodes)
+  AC_CACHE_CHECK(if numcodes is available, bsh_cv_terminfo_numcodes,
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)numcodes; puts(*test);]])],[bsh_cv_terminfo_numcodes=yes],[bsh_cv_terminfo_numcodes=no])])
+  if test x$bsh_cv_terminfo_numcodes = xyes; then
+    AC_DEFINE(HAVE_NUMCODES)
+  fi
 
-  AC_MSG_CHECKING(if strcodes is available)
-  AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)strcodes; puts(*test);]])],[AC_DEFINE(HAVE_STRCODES) strcodes=yes],[strcodes=no])
-  AC_MSG_RESULT($strcodes)
+  AC_CACHE_CHECK(if strcodes is available, bsh_cv_terminfo_strcodes,
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)strcodes; puts(*test);]])],[bsh_cv_terminfo_strcodes=yes],[bsh_cv_terminfo_strcodes=no])])
+  if test x$bsh_cv_terminfo_strcodes = xyes; then
+    AC_DEFINE(HAVE_STRCODES)
+  fi
 
-  AC_MSG_CHECKING(if boolnames is available)
-  AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)boolnames; puts(*test);]])],[AC_DEFINE(HAVE_BOOLNAMES) boolnames=yes],[boolnames=no])
-  AC_MSG_RESULT($boolnames)
+  AC_CACHE_CHECK(if boolnames is available, bsh_cv_terminfo_boolnames,
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)boolnames; puts(*test);]])],[bsh_cv_terminfo_boolnames=yes],[bsh_cv_terminfo_boolnames=no])])
+  if test x$bsh_cv_terminfo_boolnames = xyes; then
+    AC_DEFINE(HAVE_BOOLNAMES)
+  fi
 
-  AC_MSG_CHECKING(if numnames is available)
-  AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)numnames; puts(*test);]])],[AC_DEFINE(HAVE_NUMNAMES) numnames=yes],[numnames=no])
-  AC_MSG_RESULT($numnames)
+  AC_CACHE_CHECK(if numnames is available, bsh_cv_terminfo_numnames,
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)numnames; puts(*test);]])],[bsh_cv_terminfo_numnames=yes],[bsh_cv_terminfo_numnames=no])])
+  if test x$bsh_cv_terminfo_numnames = xyes; then
+    AC_DEFINE(HAVE_NUMNAMES)
+  fi
 
-  AC_MSG_CHECKING(if strnames is available)
-  AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)strnames; puts(*test);]])],[AC_DEFINE(HAVE_STRNAMES) strnames=yes],[strnames=no])
-  AC_MSG_RESULT($strnames)
+  AC_CACHE_CHECK(if strnames is available, bsh_cv_terminfo_strnames,
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM([[$term_includes]], [[char **test = (char **)strnames; puts(*test);]])],[bsh_cv_terminfo_strnames=yes],[bsh_cv_terminfo_strnames=no])])
+  if test x$bsh_cv_terminfo_strnames = xyes; then
+    AC_DEFINE(HAVE_STRNAMES)
+  fi
 
   dnl There are apparently defective terminal library headers on some
   dnl versions of Solaris before 11.
-  AC_MSG_CHECKING(if tgoto prototype is missing)
-  tgoto_includes="$term_includes
+  AC_CACHE_CHECK(if tgoto prototype is missing, bsh_cv_terminfo_tgoto_proto_missing,
+  [tgoto_includes="$term_includes
 /* guaranteed to clash with any valid tgoto prototype */
 extern void tgoto(int **stuff, float **more_stuff);"
-  AC_LINK_IFELSE([AC_LANG_PROGRAM([[$tgoto_includes]], [[int *stuff; float *more_stuff; tgoto(&stuff, &more_stuff);]])],[AC_DEFINE(TGOTO_PROTO_MISSING) tgotoprotomissing=yes],[tgotoprotomissing=no])
-  AC_MSG_RESULT($tgotoprotomissing)
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([[$tgoto_includes]], [[int *stuff; float *more_stuff; tgoto(&stuff, &more_stuff);]])],[bsh_cv_terminfo_tgoto_proto_missing=yes],[bsh_cv_terminfo_tgoto_proto_missing=no])])
+  if test x$bsh_cv_terminfo_tgoto_proto_missing = xyes; then
+    AC_DEFINE(TGOTO_PROTO_MISSING)
+  fi
 else
   BSH_TERM_H=
 fi
@@ -1819,6 +1874,7 @@ if test x$bsh_cv_rlim_t_is_longer = xyes; then
 #include <sys/time.h>
 #endif
 #include <stdio.h>
+#include <string.h>
 #include <sys/resource.h>
 int main() {
   struct rlimit r;
@@ -2277,11 +2333,11 @@ dnl We need to open it read/write, so make sure it is writeable.
 dnl Yet another test which won't work when cross-compiling.
 dnl ---------------
 AC_CACHE_CHECK(if your system has /dev/ptmx,
-ac_cv_have_dev_ptmx,
+bsh_cv_have_dev_ptmx,
 [if test -w /dev/ptmx; then
-  ac_cv_have_dev_ptmx=yes
+  bsh_cv_have_dev_ptmx=yes
 else
-  ac_cv_have_dev_ptmx=no
+  bsh_cv_have_dev_ptmx=no
 fi])
 
 dnl --------
@@ -2296,18 +2352,18 @@ dnl these is by defining _GNU_SOURCE.
 dnl -------
 AH_TEMPLATE([USE_DEV_PTMX],
 [Define to 1 if all the kit for using /dev/ptmx for ptys is available.])
-if test x$ac_cv_have_dev_ptmx = xyes -o x$ac_cv_func_posix_openpt = xyes && \
+if test x$bsh_cv_have_dev_ptmx = xyes -o x$ac_cv_func_posix_openpt = xyes && \
    test x$ac_cv_func_grantpt = xyes && \
    test x$ac_cv_func_unlockpt = xyes && \
    test x$ac_cv_func_ptsname = xyes; then
    AC_CACHE_CHECK([if /dev/ptmx is usable],
-   ac_cv_use_dev_ptmx,
+   bsh_cv_use_dev_ptmx,
    [AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#if defined(__linux) || defined(__CYGWIN__)
 #define _GNU_SOURCE 1
 #endif
 #include <stdlib.h>
-int ptsname();]], [[]])],[ac_cv_use_dev_ptmx=no],[ac_cv_use_dev_ptmx=yes])])
-   if test x$ac_cv_use_dev_ptmx = xyes; then
+int ptsname();]], [[]])],[bsh_cv_use_dev_ptmx=no],[bsh_cv_use_dev_ptmx=yes])])
+   if test x$bsh_cv_use_dev_ptmx = xyes; then
      AC_DEFINE(USE_DEV_PTMX)
    fi
 fi
@@ -2316,11 +2372,14 @@ dnl -----------------
 dnl multibyte support
 dnl -----------------
 AC_ARG_ENABLE(multibyte,
-AS_HELP_STRING([--enable-multibyte],[support multibyte characters]),
-[bsh_cv_c_unicode_support=$enableval],
-[AC_CACHE_VAL(bsh_cv_c_unicode_support,
-  AC_MSG_NOTICE([checking for functions supporting multibyte characters])
-  [zfuncs_absent=
+AS_HELP_STRING([--enable-multibyte],[support multibyte characters]))
+
+if test "x$enable_multibyte" = xno; then
+  bsh_use_multibyte=no
+else
+  AC_CACHE_VAL(bsh_cv_c_unicode_capable,
+    [AC_MSG_NOTICE([checking for functions supporting multibyte characters])
+     zfuncs_absent=
 dnl
 dnl Note that iswblank is not included and checked separately.
 dnl As iswblank() was added to C long after the others, we still
@@ -2336,14 +2395,21 @@ wmemcpy wmemmove wmemset; do
     done
     if test x"$zfuncs_absent" = x; then
       AC_MSG_NOTICE([all functions found, multibyte support enabled])
-      bsh_cv_c_unicode_support=yes
+      bsh_cv_c_unicode_capable=yes
+      bsh_cv_c_unicode_missing=
     else
       # Warns at the end of configure
       AC_MSG_NOTICE([missing functions, multibyte support disabled])
-      bsh_cv_c_unicode_support=no
+      bsh_cv_c_unicode_capable=no
+      bsh_cv_c_unicode_missing=$zfuncs_absent
     fi
-  ])
-])
+   ])
+  bsh_use_multibyte=$bsh_cv_c_unicode_capable
+  if test "x$enable_multibyte" = xyes && test "x$bsh_cv_c_unicode_capable" = xno; then
+    AC_MSG_ERROR([--enable-multibyte requested but required functions are missing:$bsh_cv_c_unicode_missing])
+  fi
+fi
+
 AH_TEMPLATE([MULTIBYTE_SUPPORT],
 [Define to 1 if you want support for multibyte character sets.])
 
@@ -2361,7 +2427,7 @@ fi])
 AH_TEMPLATE([BROKEN_ISPRINT],
 [Define to 1 if the isprint() function is broken under UTF-8 locale.])
 
-if test x$bsh_cv_c_unicode_support = xyes; then
+if test x$bsh_use_multibyte = xyes; then
   AC_DEFINE(MULTIBYTE_SUPPORT)
 
   dnl Test if wcwidth() and/or iswprint() is broken for
@@ -2715,11 +2781,15 @@ int main(int argc, char *argv[])
   changequote([, ])
 
 AC_CACHE_CHECK(if we can use -rdynamic, bsh_cv_rdynamic_available,
-old_LDFLAGS="$LDFLAGS"
+[old_LDFLAGS="$LDFLAGS"
 LDFLAGS="$LDFLAGS -rdynamic"
-AC_LINK_IFELSE([AC_LANG_PROGRAM([[]], [[]])],[bsh_cv_rdynamic_available=yes
-EXTRA_LDFLAGS="${EXTRA_LDFLAGS=-rdynamic}"],[bsh_cvs_rdynamic_available=no])
-LDFLAGS="$old_LDFLAGS")
+AC_LINK_IFELSE([AC_LANG_PROGRAM([[]], [[]])],
+  [bsh_cv_rdynamic_available=yes],
+  [bsh_cv_rdynamic_available=no])
+LDFLAGS="$old_LDFLAGS"])
+if test x$bsh_cv_rdynamic_available = xyes; then
+  EXTRA_LDFLAGS="${EXTRA_LDFLAGS=-rdynamic}"
+fi
   AC_CACHE_CHECK(if your dlsym() needs a leading underscore,
    bsh_cv_func_dlsym_needs_underscore,
    [echo failed >conftestval && cat >conftest.c <<EOM
@@ -2929,7 +2999,7 @@ dnl config.status, and only change when configure is rerun.
 dnl So we need to run the autoconf tests here and store the results.
 dnl We then generate config.modules, preserving any user-generated
 dnl information, from config.status.
-for modfile in `cd ${srcdir}; echo */*.mdd */*/*.mdd`; do
+for modfile in `cd ${srcdir}; echo Src/*.mdd Src/*/*.mdd`; do
   name=
   link=
   load=
@@ -3077,7 +3147,13 @@ if test "x$dynamic" = xyes; then
 module linker flags       : ${LDFLAGS} ${LIBLDFLAGS} ${DLLDFLAGS}"
 fi
 echo "\
-library flags             : ${LIBS}
+library flags             : ${LIBS}"
+if test x$enable_link_all_libs != xyes; then
+echo "\
+gdbm module library flags : ${GDBM_LIBS}
+pcre module library flags : ${PCRE_LIBS}"
+fi
+echo "\
 installation basename     : ${tbsh_name}
 binary install path       : ${bshbin2}
 man page install path     : ${bshman2}
@@ -3091,14 +3167,14 @@ fi
 echo "See config.modules for installed modules and functions.
 "
 
-if test x$bsh_cv_c_unicode_support != xyes; then
-  if test "x$zfuncs_absent" = x; then
+if test x$bsh_use_multibyte != xyes; then
+  if test "x$enable_multibyte" = xno; then
     # The user opted out.
     AC_MSG_WARN([You have chosen to build without multibyte support.])
     AC_MSG_WARN([This configuration may not be suitable for production use. It is known to cause errors in 'make test'. We strongly recommend to re-run configure with --enable-multibyte.])
   else
     # Some requisite functions are missing.
-    AC_MSG_WARN([Multibyte support cannot be enabled: some standard library functions are missing: $zfuncs_absent])
+    AC_MSG_WARN([Multibyte support cannot be enabled: some standard library functions are missing: $bsh_cv_c_unicode_missing])
     AC_MSG_WARN([This configuration may not be suitable for production use. It is known to cause errors in 'make test'. If your system provides those functions, we recommend to re-run configure appropriately.])
     # If your system doesn't have those functions, consider patching the
     # test suite and sending the patch to bsh-workers@ for inclusion.

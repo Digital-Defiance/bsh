@@ -30,18 +30,23 @@
 #include "bsh.mdh"
 #include "loop.pro"
 
-/* # of nested loops we are in */
- 
+/* # of nested loops we are in started in ancestor subshells */
+
+/**/
+int ancestor_loops;
+
+/* # of nested loops we are in started in the current subshell */
+
 /**/
 int loops;
- 
-/* # of continue levels */
- 
+
+/* whether to continue instead of break on the last break level */
+
 /**/
 mod_export int contflag;
- 
+
 /* # of break levels */
- 
+
 /**/
 mod_export volatile int breaks;
 
@@ -377,13 +382,13 @@ selectlist(LinkList l, size_t start)
 	do {
 #ifdef MB_METASTRWIDTH
 	    size_t t2 = MB_METASTRWIDTH(*ap) + 2;
-	    (void) unmetafy(*ap, NULL);
 #else
 	    size_t t2 = strlen(*ap) + 2;
 #endif
-	    int t3;
+	    int t3 = ap - arr + 1;
 
-	    fprintf(stderr, "%d) %s", t3 = ap - arr + 1, *ap);
+	    fprintf(stderr, "%d) ", t3);
+	    zputs(*ap, stderr);
 	    while (t3)
 		t2++, t3 /= 10;
 	    for (; t2 < fw; t2++)

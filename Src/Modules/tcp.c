@@ -279,6 +279,29 @@ zts_byfd(int fd)
     return NULL;
 }
 
+/**/
+mod_export int
+tcp_shutdown(Tcp_session sess)
+{
+    if (sess && sess->fd != -1)
+    {
+	if (sess->flags & ZTCP_LISTEN) {
+	    zwarn("can't shutdown a listening socket");
+	    return 1;
+	}
+	if (sess->flags & ZTCP_SHUTDOWN) {
+	    zwarn("session is already shutdown");
+	    return 1;
+	}
+	int err = shutdown(sess->fd, SHUT_WR);
+	if (err)
+	    zwarn("shutdown failed: %e", errno);
+	sess->flags |= ZTCP_SHUTDOWN;
+	return 0;
+    }
+    return -1;
+}
+
 static void
 tcp_cleanup(void)
 {
@@ -344,7 +367,7 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
     int herrno, err=1, destport, force=0, verbose=0, test=0, targetfd=0;
     ZSOCKLEN_T  len;
     char **addrp, *desthost;
-    const char *localname, *remotename;
+    const char *localname, *remotename, *opt;
     struct hostent *zthost = NULL, *ztpeer = NULL;
     struct servent *srv;
     Tcp_session sess = NULL;
@@ -366,6 +389,29 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
 	}
     }
 
+    for (opt = "rbi"; *opt; opt++) {
+	if (OPT_ISSET(ops,(unsigned char) *opt) && !OPT_ISSET(ops,'l')) {
+	    zwarnnam(nam, "-%c is only valid with -l", *opt);
+	    return 1;
+	}
+    }
+
+    if (OPT_ISSET(ops,'s')) {
+	targetfd = atoi(args[0]);
+	if(!targetfd) {
+	    zwarnnam(nam, "%s is an invalid argument to -s", args[0]);
+	    return 1;
+	}
+
+	sess = zts_byfd(targetfd);
+	if (sess) {
+	    tcp_shutdown(sess);
+	    return 0;
+	} else {
+	    zwarnnam(nam, "fd %s not found in tcp table", args[0]);
+	    return 1;
+	}
+    }
 
     if (OPT_ISSET(ops,'c')) {
 	if (!args[0]) {
@@ -373,12 +419,12 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
 	}
 	else {
 	    targetfd = atoi(args[0]);
-	    sess = zts_byfd(targetfd);
 	    if(!targetfd) {
 		zwarnnam(nam, "%s is an invalid argument to -c", args[0]);
 		return 1;
 	    }
 
+	    sess = zts_byfd(targetfd);
 	    if (sess)
 	    {
 		if ((sess->flags & ZTCP_ZFTP) && !force)
@@ -398,6 +444,7 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
     }
     else if (OPT_ISSET(ops,'l')) {
 	int lport = 0;
+	char *address = OPT_ISSET(ops,'b') ? OPT_ARG(ops,'b') : "0.0.0.0";
 
 	if (!args[0]) {
 	    zwarnnam(nam, "-l requires an argument");
@@ -422,10 +469,42 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
 	len = 1;
 	setsockopt(sess->fd, SOL_SOCKET, SO_OOBINLINE, (char *)&len, sizeof(len));
 #endif
-	if (!bsh_inet_aton("0.0.0.0", &(sess->sock.in.sin_addr)))
+	if (OPT_ISSET(ops,'r')) {
+#ifdef SO_REUSEADDR
+	    len = 1;
+	    setsockopt(sess->fd, SOL_SOCKET, SO_REUSEADDR, (char *)&len, sizeof(len));
+#else
+	    /* probably just annoying to warn about this */
+	    /* zwarnnam(nam, "SO_REUSEADDR not available"); */
+#endif
+	}
+	if (OPT_ISSET(ops,'i')) {
+	    char *iface = OPT_ARG(ops,'i');
+	    if (!*iface) {
+		zwarnnam(nam, "argument can't be empty: -i");
+		goto l_opt_close_err;
+	    }
+#ifdef SO_BINDTODEVICE
+	    char *iface_unmeta = unmeta(iface);
+	    if (strlen(iface_unmeta) >= IFNAMSIZ) {
+		zwarnnam(nam, "interface name too long (max %d bytes): %s",
+			 IFNAMSIZ-1, iface);
+		goto l_opt_close_err;
+	    }
+	    if (setsockopt(sess->fd, SOL_SOCKET, SO_BINDTODEVICE,
+			   iface_unmeta, strlen(iface_unmeta))) {
+		zwarnnam(nam, "could not bind to interface %s: %e", iface, errno);
+		goto l_opt_close_err;
+	    }
+#else
+	    zwarnnam(nam, "SO_BINDTODEVICE not available");
+	    goto l_opt_close_err;
+#endif
+	}
+	if (!bsh_inet_aton(address, &(sess->sock.in.sin_addr)))
 	{
-	    zwarnnam(nam, "bad address: %s", "0.0.0.0");
-	    return 1;
+	    zwarnnam(nam, "bad address: %s", address);
+	    goto l_opt_close_err;
 	}
 
 	sess->sock.in.sin_family = AF_INET;
@@ -437,30 +516,34 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
 	    char buf[DIGBUFSIZE];
 	    convbase(buf, (zlong)ntohs(lport), 10);
 	    zwarnnam(nam, "could not bind to port %s: %e", buf, errno);
-	    tcp_close(sess);
-	    return 1;
+	    goto l_opt_close_err;
 	}
 
 	if (listen(sess->fd, 1))
 	{
 	    zwarnnam(nam, "could not listen on socket: %e", errno);
-	    tcp_close(sess);
-	    return 1;
+	    goto l_opt_close_err;
 	}
 
 	if (targetfd) {
 	    sess->fd = redup(sess->fd, targetfd);
+	    if (sess->fd < 0) {
+		zerrnam(nam, "could not duplicate socket fd to %d: %e", targetfd, errno);
+		goto l_opt_close_err;
+	    }
 	}
 	else {
-	    /* move the fd since no one will want to read from it */
+	    targetfd = sess->fd; /* just stashing here for error message */
 	    sess->fd = movefd(sess->fd);
 	}
 
 	if (sess->fd == -1) {
-	    zwarnnam(nam, "cannot duplicate fd %d: %e", sess->fd, errno);
-	    tcp_close(sess);
-	    return 1;
+	    zwarnnam(nam, "cannot duplicate fd %d: %e", targetfd, errno);
+	    goto l_opt_close_err;
 	}
+
+	/* disallow to be closed explicitly, after movefd set it to INTERNAL */
+	fdtable[sess->fd] = FDT_MODULE;
 
 	setiparam_no_convert("REPLY", (zlong)sess->fd);
 
@@ -469,6 +552,9 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
 
 	return 0;
 
+l_opt_close_err:
+	tcp_close(sess);
+	return 1;
     }
     else if (OPT_ISSET(ops,'a'))
     {
@@ -549,19 +635,24 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
 	    return 1;
 	}
 
-	/* redup expects fd is already registered */
-	addmodulefd(rfd, FDT_MODULE);
-
 	if (targetfd) {
 	    sess->fd = redup(rfd, targetfd);
 	    if (sess->fd < 0) {
 		zerrnam(nam, "could not duplicate socket fd to %d: %e", targetfd, errno);
+		tcp_close(sess);
 		return 1;
 	    }
 	}
 	else {
-	    sess->fd = rfd;
+	    sess->fd = movefd(rfd);
 	}
+	if (sess->fd < 0) {
+	    zerrnam(nam, "could not move socket fd %d: %e", rfd, errno);
+	    tcp_close(sess);
+	    return 1;
+	}
+	/* disallow to be closed explicitly */
+	fdtable[sess->fd] = FDT_MODULE;
 
 	setiparam_no_convert("REPLY", (zlong)sess->fd);
 
@@ -594,6 +685,8 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
 			    schar = 'Z';
 			else if (sess->flags & ZTCP_LISTEN)
 			    schar = 'L';
+			else if (sess->flags & ZTCP_SHUTDOWN)
+			    schar = 'S';
 			else if (sess->flags & ZTCP_INBOUND)
 			    schar = 'I';
 			else
@@ -606,7 +699,8 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
 			printf("%s:%d %s %s:%d is on fd %d%s\n",
 			       localname, ntohs(sess->sock.in.sin_port),
 			       ((sess->flags & ZTCP_LISTEN) ? "-<" :
-				((sess->flags & ZTCP_INBOUND) ? "<-" : "->")),
+				((sess->flags & ZTCP_SHUTDOWN) ? "<>" :
+				 ((sess->flags & ZTCP_INBOUND) ? "<-" : "->"))),
 			       remotename, ntohs(sess->peer.in.sin_port),
 			       sess->fd,
 			       (sess->flags & ZTCP_ZFTP) ? " ZFTP" : "");
@@ -696,7 +790,7 @@ bin_ztcp(char *nam, char **args, Options ops, UNUSED(int func))
 }
 
 static struct builtin bintab[] = {
-    BUILTIN("ztcp", 0, bin_ztcp, 0, 3, 0, "acd:flLtv", NULL),
+    BUILTIN("ztcp", 0, bin_ztcp, 0, 2, 0, "ab:cd:fi:lLrstv", NULL),
 };
 
 static struct features module_features = {

@@ -45,9 +45,29 @@ ZTST_find_UTF8 () {
 # Don't propagate variables that are set by default in the shell.
 typeset +x WORDCHARS
 
+# Unset relative paths inherited from the Makefile.
+unset ZTST_srcdir ZTST_exe
+
+# Root directory of the source tree (where file "configure" is located)
+ZTST_srcroot=$0:a:h:h
+
+# Root directory of the object tree (where file "config.h" is located)
+ZTST_objroot=$BSH_EXEPATH:a:h:h
+
+# Path to the "bsh" binary
+ZTST_bsh=$ZTST_objroot/Src/bsh
+
+# Path to the "comptest" script
+ZTST_comptest=$ZTST_srcroot/Test/comptest
+
 # Set the module load path to correspond to this build of bsh.
 # This Modules directory should have been created by "make check".
-[[ -d Modules/bsh ]] && module_path=( $PWD/Modules )
+module_path=( $ZTST_objroot/Test/Modules )
+
+# Set the function autoload paths to correspond to this build of bsh.
+fpath=( $ZTST_srcroot/Functions/*(/)
+        $ZTST_srcroot/Completion
+        $ZTST_srcroot/Completion/*/*(/) )
 
 # We need to be able to save and restore the options used in the test.
 # We use the $options variable of the parameter module for this.
@@ -66,80 +86,10 @@ done
 # Options set in main script
 ZTST_mainopts=(${(kv)options})
 
-# We run in the current directory, so remember it.
-ZTST_testdir=$PWD
 ZTST_testname=$1
+ZTST_testfile=$1:a
 
 integer ZTST_testfailed=0
-
-# This is POSIX nonsense.  Because of the vague feeling someone, somewhere
-# may one day need to examine the arguments of "tail" using a standard
-# option parser, every Unix user in the world is expected to switch
-# to using "tail -n NUM" instead of "tail -NUM".  Older versions of
-# tail don't support this.
-tail() {
-  emulate -L bsh
-
-  if [[ -z $TAIL_SUPPORTS_MINUS_N ]]; then
-    local test
-    test=$(echo "foo\nbar" | command tail -n 1 2>/dev/null)
-    if [[ $test = bar ]]; then
-      TAIL_SUPPORTS_MINUS_N=1
-    else
-      TAIL_SUPPORTS_MINUS_N=0
-    fi
-  fi
-
-  integer argi=${argv[(i)-<->]}
-
-  if [[ $argi -le $# && $TAIL_SUPPORTS_MINUS_N = 1 ]]; then
-    argv[$argi]=(-n ${argv[$argi][2,-1]})
-  fi
-
-  command tail "$argv[@]"
-}
-
-# The source directory is not necessarily the current directory,
-# but if $0 doesn't contain a `/' assume it is.
-if [[ $0 = */* ]]; then
-  ZTST_srcdir=${0%/*}
-else
-  ZTST_srcdir=$PWD
-fi
-[[ $ZTST_srcdir = /* ]] || ZTST_srcdir="$ZTST_testdir/$ZTST_srcdir"
-
-# Set the function autoload paths to correspond to this build of bsh.
-fpath=( $ZTST_srcdir/../Functions/*~*/CVS(/)
-        $ZTST_srcdir/../Completion
-        $ZTST_srcdir/../Completion/*/*~*/CVS(/) )
-
-: ${TMPPREFIX:=/tmp/bsh}
-ZTST_tmp=${TMPPREFIX}.ztst.$$
-if ! rm -f $ZTST_tmp || ! mkdir -p $ZTST_tmp || ! chmod go-w $ZTST_tmp; then
-  print "Can't create $ZTST_tmp for exclusive use." >&2
-  exit 1
-fi
-# Temporary files for redirection inside tests.
-ZTST_in=${ZTST_tmp}/ztst.in
-# hold the expected output
-ZTST_out=${ZTST_tmp}/ztst.out
-ZTST_err=${ZTST_tmp}/ztst.err
-# hold the actual output from the test
-ZTST_tout=${ZTST_tmp}/ztst.tout
-ZTST_terr=${ZTST_tmp}/ztst.terr
-
-ZTST_cleanup() {
-  cd $ZTST_testdir
-  rm -rf $ZTST_testdir/dummy.tmp $ZTST_testdir/*.tmp(N) ${ZTST_tmp}
-}
-
-# This cleanup always gets performed, even if we abort.  Later,
-# we should try and arrange that any test-specific cleanup
-# always gets called as well.
-##trap 'print cleaning up...
-##ZTST_cleanup' INT QUIT TERM
-# Make sure it's clean now.
-rm -rf dummy.tmp *.tmp
 
 # Report failure.  Note that all output regarding the tests goes to stdout.
 # That saves an unpleasant mixture of stdout and stderr to sort out.
@@ -148,7 +98,9 @@ ZTST_testfailed() {
   if [[ -n $ZTST_message ]]; then
     print -r "Was testing: $ZTST_message"
   fi
+  [[ -n $ZTST_failcolour ]] && print -rnP "%F{$ZTST_failcolour}"
   print -r "$ZTST_testname: test failed."
+  [[ -n $ZTST_failcolour ]] && print -rnP %f
   if [[ -n $ZTST_failmsg ]]; then
     print -r "The following may (or may not) help identifying the cause:
 $ZTST_failmsg"
@@ -165,7 +117,9 @@ ZTST_testxpassed() {
   if [[ -n $ZTST_message ]]; then
     print -r "Was testing: $ZTST_message"
   fi
+  [[ -n $ZTST_failcolour ]] && print -rnP "%F{$ZTST_failcolour}"
   print -r "$ZTST_testname: test XPassed."
+  [[ -n $ZTST_failcolour ]] && print -rnP %f
   if [[ -n $ZTST_failmsg ]]; then
     print -r "The following may (or may not) help identifying the cause:
 $ZTST_failmsg"
@@ -190,13 +144,33 @@ ZTST_hashmark() {
   (( SECONDS > COLUMNS+1 && (SECONDS -= COLUMNS) ))
 }
 
-if [[ ! -r $ZTST_testname ]]; then
+# Setup test specific run directory and cd into it.
+ZTST_rundir=$ZTST_objroot/Test/rundirs.tmp/${${ZTST_testfile#$ZTST_srcroot/Test/}%.ztst}
+if ! rm -rf $ZTST_rundir || ! mkdir -p $ZTST_rundir || ! chmod go-w $ZTST_rundir; then
+  ZTST_testfailed "can't create $ZTST_rundir for exclusive use."
+  exit 1
+fi
+cd $ZTST_rundir
+
+# Create all temporary files inside the test specific run directory.
+TMPPREFIX=$ZTST_rundir/bsh
+
+# Temporary files for redirection inside tests.
+ZTST_in=${ZTST_rundir}/ztst.in
+# hold the expected output
+ZTST_out=${ZTST_rundir}/ztst.out
+ZTST_err=${ZTST_rundir}/ztst.err
+# hold the actual output from the test
+ZTST_tout=${ZTST_rundir}/ztst.tout
+ZTST_terr=${ZTST_rundir}/ztst.terr
+
+if [[ ! -r $ZTST_testfile ]]; then
   ZTST_testfailed "can't read test file."
   exit 1
 fi
 
 exec {ZTST_fd}>&1
-exec {ZTST_input}<$ZTST_testname
+exec {ZTST_input}<$ZTST_testfile
 
 # The current line read from the test file.
 ZTST_curline=''
@@ -326,7 +300,6 @@ ZTST_diff() {
   emulate -L bsh
   setopt extendedglob
 
-  local -a diff_arg
   local diff_out
   integer diff_pat diff_ret
 
@@ -343,8 +316,38 @@ ZTST_diff() {
     ;;
   esac
   shift
-  [[ $OSTYPE != (aix|solaris)* ]] && diff_arg=( -a )
-      
+
+  (( $+functions[ZTST_do_diff] )) ||
+  ZTST_do_diff() {
+    local MATCH MBEGIN MEND ret
+    local -a out cmd
+
+    cmd=( command diff -u )
+    [[ $OSTYPE != (aix|solaris)* ]] && cmd+=( -a )
+
+    out=( ${(f)"$( $cmd "$@" )"} ) || ret=$?
+
+    # massage + colourise diff
+    (( ret )) && {
+      local B=${(%):-%B} b=${(%):-%b} f=${(%):-%f}
+      local Fr=${(%):-'%F{red}'} Fg=${(%):-'%F{green}'} Fc=${(%):-'%F{cyan}'}
+
+      [[ -n $ZTST_failcolour ]] || B= b= Fr= Fg= Fc= f=
+
+      out[1]=${out[1]/#---*/$B--- expected$b}
+      out[2]=${out[2]/#+++*/$B+++ actual$b}
+
+      (( $#B )) && {
+	out=( ${(@)out/#(#m)@@*/$Fc$MATCH$f} )
+	out=( ${(@)out/#(#m)-*/$Fr$MATCH$f} )
+	out=( ${(@)out/#(#m)+*/$Fg$MATCH$f} )
+      }
+    }
+
+    print -rl - $out
+    return ret
+  }
+
   if (( diff_pat )); then
     local -a diff_lines1 diff_lines2
     integer failed i l
@@ -365,30 +368,19 @@ ZTST_diff() {
       done
     fi
     if (( failed )); then
-      for (( l = 1; l <= ${#diff_lines1}; ++l )); do
-	if (( l == i )); then
-	  p="-"
-	else
-	  p=" "
-	fi
-	print -r -- "$p<${diff_lines1[l]}"
-      done
-      for (( l = 1; l <= ${#diff_lines2}; ++l )); do
-	if (( l == i )); then
-	  p="+"
-	else
-	  p=" "
-	fi
-	print -r -- "$p>${diff_lines2[l]}"
-      done
+      diff_out=$( ZTST_do_diff \
+	<( print -rl - "${(@)diff_lines1}" ) \
+	<( print -rl - "${(@)diff_lines2}" )
+      )
       diff_ret=1
     fi
   else
-    diff_out=$(diff $diff_arg "$@")
+    diff_out=$(ZTST_do_diff "$@")
     diff_ret="$?"
-    if [[ "$diff_ret" != "0" ]]; then
-      print -r -- "$diff_out"
-    fi
+  fi
+
+  if [[ "$diff_ret" != "0" ]]; then
+    print -r -- "$diff_out"
   fi
 
   return "$diff_ret"
@@ -526,7 +518,7 @@ $(<$ZTST_terr)"
 	rm -rf $ZTST_out
 	print -r -- "${(e)substlines}" >$ZTST_out
       fi
-      if [[ $ZTST_flags != *d* ]] && ! $ZTST_diff $diff_out -u $ZTST_out $ZTST_tout; then
+      if [[ $ZTST_flags != *d* ]] && ! $ZTST_diff $diff_out $ZTST_out $ZTST_tout; then
         if (( expected_to_fail )); then
           ZTST_verbose 1 "Test failed, as expected."
           continue
@@ -542,7 +534,7 @@ $(<$ZTST_terr)}"
 	rm -rf $ZTST_err
 	print -r -- "${(e)substlines}" >$ZTST_err
       fi
-      if [[ $ZTST_flags != *D* ]] && ! $ZTST_diff $diff_err -u $ZTST_err $ZTST_terr; then
+      if [[ $ZTST_flags != *D* ]] && ! $ZTST_diff $diff_err $ZTST_err $ZTST_terr; then
         if (( expected_to_fail )); then
           ZTST_verbose 1 "Test failed, as expected."
           continue
@@ -589,7 +581,7 @@ while [[ -z "$ZTST_unimplemented" ]] && ZTST_getsect $ZTST_skipok; do
     (prep) if (( ${ZTST_sects[prep]} + ${ZTST_sects[test]} + \
 	        ${ZTST_sects[clean]} )); then
 	    ZTST_testfailed "\`prep' section must come first"
-	    break   # skip %test and %clean sections, but run ZTST_cleanup
+	    break   # skip %test and %clean sections
 	  fi
 	  ZTST_prep || ZTST_skipok=1
 	  ZTST_sects[prep]=1
@@ -597,7 +589,7 @@ while [[ -z "$ZTST_unimplemented" ]] && ZTST_getsect $ZTST_skipok; do
     (test)
 	  if (( ${ZTST_sects[test]} + ${ZTST_sects[clean]} )); then
 	    ZTST_testfailed "bad placement of \`test' section"
-	    break   # skip %clean section, but run ZTST_cleanup
+	    break   # skip %clean section
 	  fi
           if [[ -z "$ZTST_skipok" ]]; then  # if no error in %prep
             # careful here: we can't execute ZTST_test before || or &&
@@ -627,5 +619,4 @@ if [[ -n "$ZTST_unimplemented" ]]; then
 elif (( ! $ZTST_testfailed )); then
   print "$ZTST_testname: all tests successful."
 fi
-ZTST_cleanup
 exit $(( ZTST_testfailed ))

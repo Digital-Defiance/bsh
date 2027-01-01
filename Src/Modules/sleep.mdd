@@ -1,0 +1,7 @@
+name=bsh/sleep
+link=either
+load=no
+
+autofeatures="b:sleep"
+
+objects="sleep.o"

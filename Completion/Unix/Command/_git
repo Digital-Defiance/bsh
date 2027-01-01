@@ -70,6 +70,7 @@ _git-add () {
     '(-f --force)'{-f,--force}'[allow adding otherwise ignored files]' \
     '(-i --interactive : -)'{-i,--interactive}'[add contents interactively to index]' \
     '(-p --patch)'{-p,--patch}'[like -i but go directly into patch mode for specified files]' \
+    "--no-auto-advance[don't advance to next file when selecting hunks interactively]" \
     '(-U --unified)'{-U+,--unified=}'[generate diff with given lines of context]:number of lines' \
     '--inter-hunk-context=[combine patch hunks closer than specified number of lines]:number of lines' \
     '(-e --edit)'{-e,--edit}'[open diff against index in editor]' \
@@ -206,7 +207,8 @@ _git-archive () {
 _git-backfill() {
   _arguments -S \
     '--min-batch-size=[specify minimum number of objects to request at a time]:number of objects' \
-    '--sparse[only download objects at a path matching current sparse-checkout]'
+    '--sparse[only download objects at a path matching current sparse-checkout]' \
+    '--no-include-edges[exclude blobs from boundary commits in the backfill]'
 }
 
 (( $+functions[_git-bisect] )) ||
@@ -515,6 +517,7 @@ _git-checkout () {
     "--ignore-other-worktrees[don't check if another worktree is using this branch]" \
     '--recurse-submodules=-[control recursive updating of submodules]::checkout:__git_commits' \
     '--no-overlay[remove files from index or working tree that are not in the tree-ish]' \
+    "--no-auto-advance[don't advance to next file when selecting hunks interactively]" \
     '(-q --quiet --progress)--no-progress[suppress progress reporting]' \
     '--progress[force progress reporting]' \
     '(*)--pathspec-from-file=[read pathspec from file]:file:_files' \
@@ -555,7 +558,7 @@ _git-checkout () {
 
       elif [[ -n ${opt_args[(I)-b|-B|-t|--track|--orphan|--detach]} ]]; then
         _nothing
-      elif [[ -n $line[1] ]] && __git_is_treeish ${(Q)line[1]}; then
+      elif [[ -n $line[1] && $line[1] != (@|HEAD) ]] && __git_is_treeish ${(Q)line[1]}; then
         __git_ignore_line __git_tree_files ${PREFIX:-.} ${(Q)line[1]} && ret=0
       else
         __git_ignore_line __git_modified_files && ret=0
@@ -696,7 +699,7 @@ _git-clone () {
     '(--single-branch)--no-single-branch[clone history leading up to each branch]' \
     "--no-tags[don't clone any tags and make later fetches not follow them]" \
     '--shallow-submodules[any cloned submodules will be shallow]' \
-    '(--recursive --recurse-submodules)'{--recursive,--recurse-submodules}'=-[initialize submodules in the clone]::file:__git_files' \
+    '(--recursive --recurse-submodules)'{--recursive,--recurse-submodules}'=-[initialize submodules in the clone]::file:_files' \
     '--separate-git-dir[place .git dir outside worktree]:path to .git dir:_path_files -/' \
     '--ref-format=[specify reference format to use]:format:(files reftable)' \
     \*--server-option='[send specified string to the server when using protocol version 2]:option' \
@@ -1011,6 +1014,7 @@ _git-format-patch () {
     '--from=[add From: header to email headers]: :_email_addresses' \
     '*--add-header=[add an arbitrary header to email headers]:header' \
     '--cover-letter[generate a cover letter template]' \
+    '(--cover-letter)--commit-list-format=[format commit list in the cover letter]:format:(short-log modern)' \
     '--notes=[append notes for the commit after the three-dash line]:: :__git_notes_refs' \
     '(            --no-signature --signature-file)--signature=[add a signature]:signature' \
     '(--signature                --signature-file)--no-signature[do not add a signature]' \
@@ -1219,6 +1223,60 @@ _git-gui () {
   return ret
 }
 
+(( $+functions[_git-history] )) ||
+_git-history() {
+  local curcontext=$curcontext ret=1
+  local -a state line common
+  declare -A opt_args
+
+  _arguments -C \
+    ': :->command' \
+    '*:: :->option-or-argument' && ret=0
+
+  case $state in
+    (command)
+      declare -a commands
+
+      commands=(
+        'drop:remove specified commit from the history'
+        'fixup:apply currently staged changes to specified commit'
+        'reword:rewrite commit message of specified commit'
+        'split:interactively split up commit'
+      )
+
+      _describe -t commands command commands && ret=0
+    ;;
+    (option-or-argument)
+      curcontext=${curcontext%:*}-$line[1]:
+      common=(
+        '(-n --dry-run)'{-n,--dry-run}"[don't update any references]"
+        '--update-refs=[control which references will be updated]:references [branches]:(branches head)'
+        ':commit:__git_commits'
+      )
+
+      case $line[1] in
+        drop)
+          _arguments -S -s $endopt $common \
+            '--empty=[how to handle descendants that become empty]:action:(drop keep abort)' && ret=0
+        ;;
+        fixup)
+          _arguments -S -s $endopt $common \
+            '--empty=[how to handle commits that become empty]:action:(drop keep abort)' \
+            '--reedit-message[open editor to modify commit message]' && ret=0
+        ;;
+        reword) _arguments -S -s $endopt $common && ret=0 ;;
+        split)
+          _arguments -S -s $endopt $common \
+            '*: :__git_ignore_line_inside_arguments __git_tree_files ${PREFIX:-.} ${(Q)line[1]}' && ret=0
+        ;;
+        *) _default && ret=0 ;;
+      esac
+    ;;
+  esac
+
+  return ret
+}
+
 (( $+functions[_git-init] )) ||
 _git-init () {
   _arguments -S -s $endopt \
@@ -1300,7 +1358,8 @@ _git-log () {
 
 (( $+functions[_git-maintenance] )) ||
 _git-maintenance() {
-  local curcontext="$curcontext" state state_descr line ret=1
+  local curcontext="$curcontext" ret=1
+  local -a state state_descr line args
   local -A opt_args
 
   _arguments -C \
@@ -1324,16 +1383,27 @@ _git-maintenance() {
     (option-or-argument)
       curcontext=${curcontext%:*}-$line[1]:
       case $line[1] in
-        (run)
+        run)
           _arguments -S $endopt \
             '--auto[run tasks based on the state of the repository]' \
+            '--detach[perform maintenance in the background]' \
             '--schedule=[run tasks based on frequency]:frequency (seconds)' \
             "--quiet[don't report progress or other information to stderr]" \
             '*--task=[run a specific task]:task:(gc commit-graph prefetch loose-objects incremental-repack pack-refs)' && ret=0
         ;;
-        (start)
+        start)
           _arguments \
-            '--scheduler=:scheduler:(auto crontab systemd-timer launchctl schtasks)'
+            '--scheduler=:scheduler:(auto crontab systemd-timer launchctl schtasks)' && ret=0
+        ;;
+        unregister)
+          args=( '(-f --force)'{-f,--force}'[return success even if repository was not registered]' )
+        ;&
+        register)
+          _arguments -S $endopt $args \
+            '--config-file=[use given config file]:config file:_files' && ret=0
+        ;;
+        stop) _message 'no more arguments' ;;
+        *) _default && ret=0 ;;
       esac
     ;;
   esac
@@ -1591,6 +1661,7 @@ _git-range-diff () {
     '(--right-only)--left-only[only emit output related to the first range]' \
     '(--left-only)--right-only[only emit output related to the second range]' \
     '(--remerge-diff)--diff-merges=[specify diff format to be used for merge commits]:format [m]:(off none 1 first-parent separate c combined cc dense-combined r remerge m on)' \
+    '--max-memory=[specify maximum memory for cost matrix]:memory [4G]' \
     '(--diff-merges -p --patch -u)--remerge-diff[produce remerge-diff output for merge commits]' \
     $diff_options \
     '1:range 1:__git_commit_ranges' \
@@ -1638,6 +1709,7 @@ _git-rebase () {
     "(--autostash --no-autostash)--no-autostash[don't stash uncommitted changes before rebasing and apply them afterwards]" \
     '(--root)--fork-point[use merge-base --fork-point to refine upstream]' \
     '--signoff[add Signed-off-by: trailer to the commit message]' \
+    '(--force-rebase)*--trailer=[add custom trailer to every rebased commit]:trailer:__git_trailers_tokens' \
     '--no-ff[cherry-pick all rebased commits with --interactive, otherwise synonymous to --force-rebase]' \
     '(--keep-base)--onto=[start new branch with HEAD equal to given revision]:newbase:__git_revisions' \
     "(--apply --whitespace -C)--reschedule-failed-exec[automatically re-schedule any 'exec' that fails]" \
@@ -1661,6 +1733,7 @@ _git-reset () {
       '(--soft --mixed --hard --merge        -p --patch -U --unified --inter-hunk-context -- *)--keep[like --hard, but keep local working tree changes]' \
       '--recurse-submodules=-[control recursive updating of submodules]::reset:__git_commits' \
       '(-p --patch --soft --mixed -N --intent-to-add --hard --merge --keep)'{-p,--patch}'[select diff hunks to remove from the index]' \
+    "--no-auto-advance[don't advance to next file when selecting hunks interactively]" \
       '(-U --unified --soft --mixed -N --intent-to-add --hard --merge --keep)'{-U+,--unified=}'[generate diff with given lines of context]:number of lines' \
       '(--soft --mixed -N --intent-to-add --hard --merge --keep)--inter-hunk-context=[combine patch hunks closer than specified number of lines]:number of lines' \
       '(-N --intent-to-add --soft --mixed --hard --merge --keep -p --patch -U --unified --inter-hunk-context -- *)'{-N,--intent-to-add}'[record only the fact that removed paths will be added later]' \
@@ -1903,6 +1976,7 @@ _git-sparse-checkout() {
         reapply:'reapply the sparsity pattern rules to paths in the working tree'
         disable:'disable the config setting, and restore all files in the working directory'
         check-rules:'check whether sparsity rules match one or more paths'
+        clean:'remove files outside of the sparse-checkout definition'
       )
 
       _describe -t commands command commands && ret=0
@@ -1910,7 +1984,7 @@ _git-sparse-checkout() {
     (option-or-argument)
       curcontext=${curcontext%:*}-$line[1]:
       case $line[1] in
-        init)
+        init|reapply)
           _arguments \
             '--cone[allow for better performance with a limited set of patterns]' \
             '--no-sparse-index[rewrite index to not be sparse]' && ret=0
@@ -1929,6 +2003,12 @@ _git-sparse-checkout() {
            '--cone[interpret rules file patterns as cone mode patterns]' \
            '--rules-file=[use patterns in specified file]:file:_files' && ret=0
         ;;
+        clean)
+          _arguments \
+            '(-f --force)'{-f,--force}'[remove files]' \
+            '--dry-run[list the directories that would be removed without deleting them]' \
+            '--verbose[list every file considered for removal]'
+        ;;
       esac
     ;;
   esac
@@ -1940,7 +2020,7 @@ _git-sparse-checkout() {
 _git-stash () {
   local curcontext=$curcontext state line ret=1
   declare -A opt_args
-  local -a save_arguments
+  local -a save_arguments args
 
   save_arguments=(
     '(-p --patch -a --all -u --include-untracked)'{-p,--patch}'[interactively select hunks from diff between HEAD and working tree to stash]'
@@ -2017,8 +2097,9 @@ _git-stash () {
             '(-u --include-untracked)--only-untracked[show only the untracked files in the stash entry as part of the diff]' \
             ':: :__git_stashes' && ret=0
           ;;
-        (pop|apply)
-          _arguments -S $endopt \
+        apply) args=( '--label-'{ours,theirs,base}'=:label' ) ;&
+        pop)
+          _arguments -S $endopt $args \
             '--index[try to reinstate the changes added to the index as well]' \
             '(-q --quiet)'{-q,--quiet}'[suppress all output]' \
             ':: :__git_stashes' && ret=0
@@ -2237,12 +2318,16 @@ _git-submodule () {
 _git-subtree () {
   local curcontext="$curcontext" state state_descr line ret=1
   declare -A opt_args
+  local -a common=(
+    '(-q --quiet)'{-q,--quiet}'[suppress progress output]'
+    '(-d --debug)'{-d,--debug}'[show debug messages]'
+    '(-P --prefix)'{-P+,--prefix=}'[the path to the subtree in the repository to manipulate]: :_directories'
+    '(-S --gpg-sign --no-gpg-sign)'{-S-,--gpg-sign=-}'[GPG-sign the commit]::key id'
+    "(-S --gpg-sign --no-gpg-sign)--no-gpg-sign[don't GPG-sign the commit]"
+  )
 
   # TODO: -P should only complete paths inside the current repository.
-  _arguments -C \
-    '(-q --quiet)'{-q,--quiet}'[suppress progress output]' \
-    '(-P --prefix)'{-P+,--prefix=}'[the path to the subtree in the repository to manipulate]: :_directories' \
-    '(-d --debug)'{-d,--debug}'[show debug messages]' \
+  _arguments -C $common \
     ': :->command' \
     '*::: := ->option-or-argument' && ret=0
 
@@ -2263,7 +2348,7 @@ _git-subtree () {
       curcontext=${curcontext%:*}-$line[1]:
       case $line[1] in
         (add)
-          _arguments \
+          _arguments $common \
             '(-q --quiet)'{-q,--quiet}'[suppress progress output]' \
             '(-m --message)'{-m+,--message=}'[use the given message as the commit message for the merge commit]:message' \
             '(-P --prefix)'{-P+,--prefix=}'[the path to the subtree in the repository to manipulate]: :_directories' \
@@ -2276,35 +2361,27 @@ _git-subtree () {
           # __git_ref_specs.
 	;;
         (merge)
-          _arguments -S \
-            '(-q --quiet)'{-q,--quiet}'[suppress progress output]' \
-            '(-P --prefix)'{-P+,--prefix=}'[the path to the subtree in the repository to manipulate]: :_directories' \
+          _arguments -S $common \
             '(-m --message)'{-m+,--message=}'[use the given message as the commit message for the merge commit]:message' \
             '--squash[import only a single commit from the subproject]' \
             ': :__git_references' && ret=0
 	;;
         (pull)
-          _arguments -S \
-            '(-q --quiet)'{-q,--quiet}'[suppress progress output]' \
-            '(-P --prefix)'{-P+,--prefix=}'[the path to the subtree in the repository to manipulate]: :_directories' \
+          _arguments -S $common \
             '(-m --message)'{-m+,--message=}'[use the given message as the commit message for the merge commit]:message' \
             '--squash[import only a single commit from the subproject]' \
             ': :__git_any_repositories' \
             ':: :__git_ref_specs' && ret=0
 	;;
         (push)
-          _arguments -S \
-            '(-q --quiet)'{-q,--quiet}'[suppress progress output]' \
-            '(-P --prefix)'{-P+,--prefix=}'[the path to the subtree in the repository to manipulate]: :_directories' \
+          _arguments -S $common \
             '(-m --message)'{-m+,--message=}'[use the given message as the commit message for the merge commit]:message' \
             ': :__git_any_repositories' \
             ':: :__git_ref_specs' && ret=0
 	;;
         (split)
-          _arguments -S \
+          _arguments -S $common \
 	    '--annotate[add a prefix to commit message of new commits]:prefix' \
-            '(-q --quiet)'{-q,--quiet}'[suppress progress output]' \
-            '(-P --prefix)'{-P+,--prefix=}'[specify path to the subtree in the repository to manipulate]: :_directories' \
             '(-b --branch)'{-b,--branch=}'[create a new branch]' \
             '--onto=[try connecting new tree to an existing one]: :__git_ref_specs' \
             '(-m --message)'{-m+,--message=}'[specify commit message for the merge]:message' \
@@ -2472,12 +2549,12 @@ _git-worktree() {
           _arguments -s -S $endopt \
 	    '(-n --dry-run)'{-n,--dry-run}"[don't remove, show only]" \
 	    '(-v --verbose)'{-v,--verbose}'[report pruned objects]' \
-            '--expire=[expire objects older than specified time]: :_git_approxidates' && ret=0
+            '--expire=[prune missing working trees older than specified time]: :_git_approxidates' && ret=0
 	;;
         (list)
           _arguments -S $endopt \
             '(-v --verbose --porcelain -z)'{-v,--verbose}'[output additional information about worktrees]' \
-            "--expire=[add 'prunable' annotation to worktrees older than specified time]: :_git_approxidates" \
+            "--expire=[add 'prunable' annotation to missing worktrees older than specified time]: :_git_approxidates" \
             '(-v)--porcelain[machine-readable output]' \
             '(-v)-z[terminate each line with a NUL rather than a newline]' && ret=0
 	;;
@@ -2527,56 +2604,71 @@ _tig () {
 
 (( $+functions[_git-config] )) ||
 _git-config () {
+  local curcontext="$curcontext" ret=1
+  local -a state state_descr line
+  local -a location filter display type include default comment
+  local -A opt_args
   local name_arg value_arg
-  local curcontext=$curcontext state line ret=1
-  declare -A opt_args
 
   if (( words[(I)--get-regexp] )); then
     name_arg=':name regex'
-  elif (( words[(I)--get-colorbool] )); then
-    name_arg=':: :->is-a-tty'
   elif (( words[(I)--get-color] )); then
     name_arg='::default'
   elif (( words[(I)--remove-section|--rename-section] )); then
-    name_arg=': :->section'
+    name_arg=': : __git_config_sections -b "(|)" "^" section-names "section name"'
   elif (( words[(I)--get|--get-all] )); then
-    name_arg=': :->gettable-option'
+    name_arg=': :->gettable-options'
   else
-    name_arg=': :->option'
+    name_arg=': :->commands-options'
   fi
 
   if (( words[(I)--rename-section] )); then
-    value_arg=': :->section'
+    value_arg=': : __git_config_sections -b "(|)" "^" section-names "section name"'
   else
-    value_arg=': :->value'
+    value_arg='*::: := ->values'
   fi
 
-  _arguments -C -S -s $endopt \
-    '(         --system --local --worktree -f --file --blob)--global[use user-global config file]' \
-    '(--global          --local --worktree -f --file --blob)--system[use system-wide config file]' \
-    '(--global --system         --worktree -f --file --blob)--local[use local config file]' \
-    '(--global --system --local            -f --file --blob)--worktree[use per-worktree config file]' \
-    '(--global --system --local --worktree           --blob)'{-f+,--file=}'[use given config file]:config file:_files' \
-    '(--global --system --local --worktree -f --file)--blob=[read config from given blob object]:blob:__git_blobs' \
-    '(-t --type --bool --int --bool-or-int --bool-or-str --path --expiry-date)'{-t+,--type=}'[ensure that incoming and outgoing values are canonicalize-able as the given type]:type:(bool int bool-or-int bool-or-str path expiry-date color)' \
-    '(-t --type --int --bool-or-int --bool-or-str --path --expiry-date)--bool[setting is a boolean]' \
-    '(-t --type --bool --bool-or-int --bool-or-str --path --expiry-date)--int[setting is an integer]' \
-    '(-t --type --bool --int --bool-or-str --path --expiry-date)--bool-or-int[setting is a boolean or integer]' \
-    '(-t --type --bool --int --bool-or-int --path --expiry-date)--bool-or-str[setting is a boolean or string]' \
-    '(-t --type --bool --int --bool-or-int --bool-or-str --expiry-date)--path[setting is a path]' \
-    '(-t --type --bool --int --bool-or-int --bool-or-str --path)--expiry-date[setting is an expiry date]' \
-    '(-z --null)'{-z,--null}'[end values with NUL and newline between key and value]' \
-    '--fixed-value[use string equality when comparing values]' \
-    '(--get --get-all --get-urlmatch --replace-all --add --unset --unset-all --rename-section --remove-section -e --edit --get-color --get-colorbool)--name-only[show variable names only]' \
-    '(--includes)'--no-includes"[don't respect \"include.*\" directives]" \
-    '(--no-includes)'--includes'[respect "include.*" directives in config files when looking up values]' \
-    '(--global --system --local -f --file --blob --get-urlmatch --replace-all --add --unset --unset-all --rename-section --remove-section -e --edit --get-color --get-colorbool --show-scope)--show-origin[show origin of config]' \
-    '(--global --system --local -f --file --blob --get-urlmatch --replace-all --add --unset --unset-all --rename-section --remove-section -e --edit --get-color --get-colorbool --show-origin)--show-scope[show scope of config (worktree, local, global, system, command)]' \
-    '(2 --add -e --edit -l --list --name-only --rename-section --remove-section --replace-all --unset --unset-all)--default=[with --get, use specified default value when entry is missing]:default' \
-    '--comment=[specify human-readable comment string]:comment' \
+  location=(
+    '(--system --local --worktree -f --file --blob)--global[use user-global config file]'
+    '(--global --local --worktree -f --file --blob)--system[use system-wide config file]'
+    '(--global --system --worktree -f --file --blob)--local[use local config file]'
+    '(--global --system --local -f --file --blob)--worktree[use per-worktree config file]'
+    '(--global --system --local --worktree --blob)'{-f+,--file=}'[use given config file]:config file:_files'
+    '(--global --system --local --worktree -f --file)--blob=[read config from given blob object]:blob:__git_blobs'
+  )
+  filter=(
+    '--fixed-value[use string equality when comparing values]'
+  )
+  display=(
+    '(-z --null)'{-z,--null}'[end values with NUL and newline between key and value]'
+    '(--get --get-all --get-urlmatch --replace-all --add --unset --unset-all --rename-section --remove-section -e --edit --get-color --get-colorbool)--name-only[show variable names only]'
+    '(--global --system --local -f --file --blob --get-urlmatch --replace-all --add --unset --unset-all --rename-section --remove-section -e --edit --get-color --get-colorbool --show-scope)--show-origin[show origin of config]'
+    '(--global --system --local -f --file --blob --get-urlmatch --replace-all --add --unset --unset-all --rename-section --remove-section -e --edit --get-color --get-colorbool --show-origin)--show-scope[show scope of config (worktree, local, global, system, command)]'
+    '--show-names[show config keys in addition to their values]'
+  )
+  type=(
+    '(-t --type --bool --int --bool-or-int --bool-or-str --path --expiry-date)'{-t+,--type=}'[ensure that incoming and outgoing values are canonicalize-able as the given type]:type:(bool int bool-or-int bool-or-str path expiry-date color)'
+    '(-t --type --int --bool-or-int --bool-or-str --path --expiry-date)--bool[setting is a boolean]'
+    '(-t --type --bool --bool-or-int --bool-or-str --path --expiry-date)--int[setting is an integer]'
+    '(-t --type --bool --int --bool-or-str --path --expiry-date)--bool-or-int[setting is a boolean or integer]'
+    '(-t --type --bool --int --bool-or-int --path --expiry-date)--bool-or-str[setting is a boolean or string]'
+    '(-t --type --bool --int --bool-or-int --bool-or-str --expiry-date)--path[setting is a path]'
+    '(-t --type --bool --int --bool-or-int --bool-or-str --path)--expiry-date[setting is an expiry date]'
+  )
+  include=(
+    '(--includes)'--no-includes"[don't respect \"include.*\" directives]"
+    '(--no-includes)'--includes'[respect "include.*" directives in config files when looking up values]'
+  )
+  default=(
+    '(2 --add -e --edit -l --list --name-only --rename-section --remove-section --replace-all --unset --unset-all)--default=[with --get, use specified default value when entry is missing]:default'
+  )
+  comment=(
+    '--comment=[specify human-readable comment string]:comment'
+  )
+
+  _arguments -C -S -s $endopt $location $filter $display $type $include $default \
     $name_arg \
     $value_arg \
-    '::value regex' \
     - '(actions)' \
       '(2 --name-only)--get[get the first matching value of the key]' \
       '(2 --name-only)--get-all[get all matching values of the key]' \
@@ -2590,25 +2682,79 @@ _git-config () {
       '(3 --bool --int --bool-or-int --bool-or-str --path -z --null --name-only --show-origin)--remove-section[remove the given section]' \
       '(: --bool --int --bool-or-int --bool-or-str --path)'{-l,--list}'[list all variables set in config file]' \
       '(-e --edit --bool --int --bool-or-int --bool-or-str --path -z --null --name-only --show-origin)'{-e,--edit}'[open config file for editing]' \
-      '(2 3 --bool --int --bool-or-int --bool-or-str --path -z --null --name-only --show-origin)--get-color[find color setting]: :->gettable-color-option' \
-      '(2 3 --bool --int --bool-or-int --bool-or-str --path -z --null --name-only --show-origin)--get-colorbool[check if color should be used]: :->gettable-colorbool-option' && ret=0
-  __git_config_option-or-value "$@" && ret=0
+      '(2 3 --bool --int --bool-or-int --bool-or-str --path -z --null --name-only --show-origin)--get-color[find color setting]: :->gettable-color-options' \
+      '(2 3 --bool --int --bool-or-int --bool-or-str --path -z --null --name-only --show-origin)--get-colorbool[check if color should be used]: :->gettable-colorbool-options:stdout is tty:(true false auto)' && ret=0
+
+  filter+=(
+    '--all[return all values for multi-valued config options]'
+    '--value=[show config with values matching the pattern]:pattern'
+  )
+
+  case $state/$line[1] in
+    values/(list|get|set|unset|re(name|move)-section|edit))
+      curcontext=${curcontext%:*}-$line[1]:
+    ;|
+    values/list)
+      _arguments $location $display $type $include && ret=0
+    ;;
+    values/get)
+      _arguments $location $display $type $filter $include $default \
+        '--regexp[interpret the name as a regular expression]' \
+        '--url=[show config matching the given URL]:url:_urls' && ret=0
+    ;;
+    values/set)
+      _arguments $location $type $filter $comment \
+        '--append[add a new line without altering any existing values]' && ret=0
+    ;;
+    values/unset)
+      _arguments $location $type $filter && ret=0
+    ;;
+    values/rename-section)
+      _arguments $location \
+        ': : __git_config_sections -b "(|)" "^" section-names "old section name"' \
+        ': : __git_config_sections -b "(|)" "^" section-names "new name"' && ret=0
+    ;;
+    values/remove-section)
+      _arguments $location \
+        ': : __git_config_sections -b "(|)" "^" section-names "section"' && ret=0
+    ;;
+    values/edit)
+      _arguments $location && ret=0
+    ;;
+    commands-options/*)
+      _alternative \
+        'commands:command:((
+          list:"list variables along with their values"
+          get:"emit the value for the specified key"
+          set:"set value for one or more config options"
+          unset:"remove value for one or more config options"
+          rename-section:"rename given section to a new name"
+          remove-section:"remove given section from the configuration file"
+          edit:"open editor to modify specified config file"
+        ))' \
+        'option-names: : __git_config_option-or-value' && ret=0
+    ;;
+    *)
+      __git_config_option-or-value "$@" && ret=0
+    ;;
+  esac
+
   return ret
 }
 
 (( $+functions[__git_config_option] )) ||
 __git_config_option () {
-  local -A opt_args=()
+  local -A opt_args
   local -a line=( ${words[CURRENT]%%=*} )
-  local state=option
+  local state=options
   __git_config_option-or-value "$@"
 }
 
 (( $+functions[__git_config_value] )) ||
 __git_config_value () {
-  local -A opt_args=()
+  local -A opt_args
   local -a line=( ${words[CURRENT]%%=*} ${words[CURRENT]#*=} )
-  local state=value
+  local state=values
   __git_config_option-or-value "$@"
 }
 
@@ -2810,7 +2956,7 @@ __git_config_option-or-value () {
     'diff.*.textconv:command to generate the text-converted version of a file::_cmdstring'
     'diff.*.wordregex:regular expression that the diff driver should use to split words in a line:regular expression:->string'
     'diff.*.xfuncname:regular expression that the diff driver should use to recognize the hunk header:regular expression:->string'
-    diff.algorithm:'default diff algorithm::->diff.algorithm:default'
+    diff.algorithm:"default diff algorithm::_git_diff_algorithms"
     diff.autorefreshindex:'run git update-index --refresh before git diff::->bool:true'
     diff.colorMoved:"color moved lines in diffs::__git_color_moved"
     diff.colorMovedWS:"ignore whitespace when detecting moved lines::__git_color_movedws"
@@ -3292,18 +3438,7 @@ __git_config_option-or-value () {
   }
 
   case $state in
-    (section)
-      __git_config_sections -b '(|)' '^' section-names 'section name' $* && ret=0
-      ;;
-    (is-a-tty)
-      declare -a values
-      values=(
-        true
-        false
-        auto)
-      _describe -t values 'stdout is a tty' values && ret=0
-      ;;
-    (option)
+    (commands-|)options)
       local label=option
       declare -a sections sections_and_options options
 
@@ -3522,16 +3657,16 @@ __git_config_option-or-value () {
         sections_and_options -M 'm:{[:lower:][:upper:]}={[:upper:][:lower:]}' -qS . -- \
         options -M 'm:{[:lower:][:upper:]}={[:upper:][:lower:]}' "$@" && ret=0
       ;;
-    (gettable-option)
+    (gettable-options)
       _wanted git-options expl option compadd -M 'r:|.=* r:|=*' -a - git_present_options && ret=0
       ;;
-    (gettable-colorbool-option)
+    (gettable-colorbool-options)
       __git_config_sections -b '(|)' -a '(|)' '^color\.[^.]+$' gettable-colorbool-options option && ret=0
       ;;
-    (gettable-color-option)
+    (gettable-color-options)
       __git_config_sections -b '(|)' -a '(|)' '^color\.[^.]+\..*$' gettable-color-options option && ret=0
       ;;
-    (value)
+    (values)
       local current=${${(0)"$(_call_program current "git config $opt_args[(I)--system|--global|--local]" ${(kv)opt_args[(I)-f|--file]} "-z --get ${(q)line[1]}")"}#*$'\n'}
       case $line[1] in
         (alias.*)
@@ -3688,14 +3823,6 @@ __git_config_option-or-value () {
               else
                 __git_guard_number 'number of days'
               fi
-              ;;
-            (diff.algorithm)
-              __git_config_values -- "$current" "$parts[5]" \
-                default:'basic greedy diff algorithm' \
-                myers:'basic greedy diff algorithm' \
-                minimal:'spend extra time to make sure the smallest possible diff is produced' \
-                patience:'generate diffs with patience algorithm' \
-                histogram:'generate diffs with histogram algorithm' && ret=0
               ;;
             (diff.renames)
               __git_config_booleans "$current" "$parts[5]" "$parts[2]" \
@@ -4072,6 +4199,7 @@ _git-reflog () {
           'show:show log of ref'
           'drop:remove reflog for specified references'
           'exists:check whether a ref has a reflog'
+          'write:write reflog entry for a reference'
 	)
 
         _alternative \
@@ -4114,7 +4242,10 @@ _git-reflog () {
           ;;
 	  (exists)
 	    __git_references && ret=0
-	    ;;
+	  ;;
+          write)
+            _arguments ': :__git_references' ':old oid' ':new oid' ':message' && ret=0
+	  ;;
         esac
     esac
 
@@ -4138,6 +4269,9 @@ _git-refs() {
       commands=(
         'migrate:migrate ref store between different formats'
         'verify:verify reference database consistency'
+        'list:list references in the repository, alias for git-for-each-ref'
+        'exists:check whether given reference exists'
+        'optimize:optimize references to improve repository performance, alias for git-pack-refs'
       )
 
       _describe -t commands command commands && ret=0
@@ -4157,6 +4291,9 @@ _git-refs() {
             '--strict[enable stricter error checking]' \
             '--verbose[when verifying the reference database consistency, be chatty]' && ret=0
         ;;
+        list) _git-for-each-ref && ret=0 ;;
+        exists) __git_references && ret=0 ;;
+        optimize) _git-pack-refs && ret=0 ;;
         *) _default && ret=0 ;;
       esac
     ;;
@@ -4303,7 +4440,8 @@ _git-repack () {
     '--pack-kept-objects[repack objects in packs marked with .keep]' \
     '--keep-pack=[ignore named pack]:pack' \
     '(-g --geometric)'{-g+,--geometric=}'[find a geometric progression with specified factor]:factor' \
-    '(-m --write-midx)'{-m,--write-midx}'[write a multi-pack index of the resulting packs]' \
+    '(--write-midx)-m[write a multi-pack index of the resulting packs]' \
+    '(-m)--write-midx=-[write a multi-pack index of the resulting packs]:mode:(default incremental)' \
     '--expire-to=[pack prefix to store a pack containing pruned objects]:directory:_directories' \
     '--filter-to=[pack prefix to store a pack containing filtered out objects]:directory:_directories'
 }
@@ -4363,6 +4501,7 @@ _git-blame () {
     '(-n --show-number)'{-n,--show-number}'[show the line number in the original commit]' \
     '-s[suppress author name and timestamp]' \
     '-w[ignore whitespace when finding lines]' \
+    '--diff-algorithm=[choose a diff algorithm to use when computing blame]: :_git_diff_algorithms' \
     '--ignore-rev=[ignore specified revision when blaming]:revision:__git_revisions' \
     '--ignore-revs-file=[ignore revisions from file]:file:_files' \
     '(--color-by-age)--color-lines[color redundant metadata from previous line differently]' \
@@ -4461,9 +4600,32 @@ _git-fsck () {
     '*: :__git_objects'
 }
 
+(( $+functions[_git-format-rev] )) ||
+_git-format-rev() {
+  _arguments -S $endopt \
+    '--format=[specify format]:format:__git_format_placeholders' \
+    '--stdin-mode=[specify stdin mode]:mode:(revs text)' \
+    '--notes=[display notes for pretty format]:reference' \
+    '(-z --null --null-input --null-output)'{-z,--null}'[use NUL for input and output termination]' \
+    '(-z --null)--null-input[use NUL for input termination]' \
+    '(-z --null)--null-output[use NUL for output termination]'
+}
+
 (( $+functions[_git-get-tar-commit-id] )) ||
 _git-get-tar-commit-id () {
   _message 'no arguments allowed; accepts tar-file on standard input'
+}
+
+(( $+functions[_git-last-modified] )) ||
+_git-last-modified() {
+  _arguments -s \
+    '(-r --recursive)'{-r,--recursive}'[recurse into subtrees]' \
+    '(-t --show-trees)'{-t,--show-trees}'[show tree entries when recursing into subtrees]' \
+    '--max-depth=[specify maximum tree depth to recurse]:depth [0]' \
+    '-z[separate lines with NUL character]' \
+    '1: :__git_commit_ranges' \
+    \!--{,end-of-options}':*: :__git_tree_files ${PREFIX:-.} HEAD' \
+    '*: :__git_tree_files ${PREFIX:-.} $line[1]'
 }
 
 (( $+functions[_git-help] )) ||
@@ -4841,10 +5003,14 @@ _git-send-email () {
     '--smtp-server-port=[specify port to connect to SMTP server on]:smtp port:_ports' \
     '--smtp-server-option=[specify the outgoing SMTP server option to use]:SMTP server option' \
     '--smtp-ssl-cert-path=[path to ca-certificates (directory or file)]:ca certificates path:_files' \
+    '--smtp-ssl-client-cert=[path to client certificate file]: :_files' \
+    '--smtp-ssl-client-key=[path to the private key file for the client certificate]: :_files' \
     '--smtp-user=[specify user to use for SMTP-AUTH]:smtp user:_users' \
     '(--no-smtp-auth)--smtp-auth=[specify allowed AUTH mechanisms]:space-separated list of mechanisms' \
     '(--smtp-auth)--no-smtp-auth[disable SMTP authentication]' \
     '--smtp-debug=[enable or disable debug output]:smtp debug:((0\:"disable" 1\:"enable"))' \
+    '--imap-sent-folder=[IMAP folder where a copy of the emails should be sent]:IMAP folder' \
+    '--use-imap-only[only copy emails instead of actually sending them]' \
     '--batch-size=[specify maximum number of messages per connection]:number' \
     '--relogin-delay=[specify delay between successive logins]:delay (seconds)' \
     '--cc-cmd=[specify command to generate Cc\: header with]:Cc\: command:_cmdstring' \
@@ -5328,11 +5494,7 @@ _git-merge-file () {
     '(       --theirs --union)--ours[resolve conflicts favoring our side of the lines]' \
     '(--ours          --union)--theirs[resolve conflicts favoring their side of the lines]' \
     '(--ours --theirs        )--union[resolve conflicts favoring both sides of the lines]' \
-    '--diff-algorithm=[choose a diff algorithm]:diff algorithm:((default\:"basic greedy diff algorithm"
-      myers\:"basic greedy diff algorithm"
-      minimal\:"spend extra time to make sure the smallest possible diff is produced"
-      patience\:"generate diffs with patience algorithm"
-      histogram\:"generate diffs with histogram algorithm"))' \
+    '--diff-algorithm=[choose a diff algorithm]: :_git_diff_algorithms' \
     '--marker-size[specify length of conflict markers]: :__git_guard_number "marker length"' \
     '--object-id[use object IDs instead of filenames]' \
     '(--zdiff3)--diff3[show conflicts in "diff3" style]' \
@@ -5374,13 +5536,20 @@ _git-mktree () {
 
 (( $+functions[_git-multi-pack-index] )) ||
 _git-multi-pack-index() {
-  _arguments \
+  _arguments -S \
     '--object-dir=[specify location of git objects]:directory:_directories' \
     '(--progress)--no-progress[turn progress off]' '!(--no-progress)--progress' \
+    '--preferred-pack=[break ties in favor of specified pack]:pack' \
+    '--bitmap[write a multi-pack bitmap]' \
     '--stdin-packs[write a multi-pack index containing only pack index basenames provided on stdin]' \
     '--refs-snapshot=[specify a file which contains a "refs snapshot" taken prior to repacking]:file:_files' \
+    '--incremental[write an incremental MIDX file]' \
     '--batch-size=[during repack, select packs so as to have pack files of at least the specified size]:size' \
-    '1:verb:(write verify expire repack)'
+    "--write-chain-file[write new MIDX layer but don't update multi-pack-index-chain file]" \
+    '--base=[specify checksum of MIDX layer to use as base]:checksum' \
+    '1:verb:(write compact verify expire repack)' \
+    '2:from (checksum)' \
+    '3:to (checksum)'
 }
 
 (( $+functions[_git-pack-objects] )) ||
@@ -5492,6 +5661,21 @@ _git-read-tree () {
     '1:first tree-ish to be read/merged:__git_tree_ishs' \
     '2::second tree-ish to be read/merged:__git_tree_ishs' \
     '3::third tree-ish to be read/merged:__git_tree_ishs'
+}
+
+(( $+functions[_git-replay] )) ||
+_git-replay() {
+  _arguments -S $endopt \
+    '(--advance --revert)--contained[update all branches that point to commits in given range]' \
+    '(--advance --revert)--onto=[replay onto given commit]: :__git_revisions' \
+    '(--onto --revert)--advance=[advance given branch]: :__git_branches' \
+    '(--onto --advance)--revert=[revert commits onto given branch]: :__git_branches' \
+    '--ref=[specify reference to update with result]: :__git_ref_specs' \
+    '--ref-action=[control ref update behavior]:behavior:((
+      update\:"update directly using atomic transaction"
+      print\:"output update-ref commands for pipeline use"
+    ))' \
+    ':revision range:__git_commit_ranges'
 }
 
 (( $+functions[_git-symbolic-ref] )) ||
@@ -6280,7 +6464,11 @@ _git-hook() {
   _arguments $args \
     '--ignore-missing[ignore any missing hook by quietly returning zero]' \
     "--to-stdin=[specify file which will be redirected to hook's stdin]:file:_files" \
-    '1:subcommand:(run)' \
+    '--allow-unknown-hook-name' \
+    '-z[terminate output lines with NUL instead of newlines]' \
+    '--show-scope[prefix each hook name with a config scope]' \
+    '(-j --jobs)'{-j+,--jobs=}'[allow specified number of simultaneous hooks]:jobs' \
+    '1:subcommand:(run list)' \
     '2:hook name:compadd $gitdir/hooks/*(x\:t)'
 }
 
@@ -6335,6 +6523,13 @@ _git-stripspace () {
   _arguments \
     '(-s --strip-comments -c --comment-lines)'{-s,--strip-comments}'[also strip lines starting with #]' \
     '(-c --comment-lines -s --strip-comments)'{-c,--comment-lines}'[prepend comment character and blank to each line]'
+}
+
+(( $+functions[_git-url-parse] )) ||
+_git-url-parse() {
+  _arguments -S $endopt \
+    '(-c --component)'{-c+,--component=}'[specific URL component]:component:(scheme user password host port path)' \
+    '*: :_guard "^-*" url'
 }
 
 # INTERNAL GIT COMPLETION FUNCTIONS
@@ -6523,6 +6718,7 @@ _git_commands () {
     gc:'cleanup unnecessary files and optimize local repository'
     grep:'print lines matching a pattern'
     gui:'run portable graphical interface to git'
+    history:'rewrite history'
     init:'create empty git repository or re-initialize an existing one'
     log:'show commit logs'
     maintenance:'run tasks to optimize Git repository data'
@@ -6533,7 +6729,7 @@ _git_commands () {
     push:'update remote refs along with associated objects'
     range-diff:'compare two commit ranges'
     rebase:'forward-port local commits to the updated upstream head'
-    reset:'reset current HEAD to specified state'
+    reset:'reset HEAD or the index to a known state'
     restore:'restore working tree files'
     revert:'revert existing commits'
     rm:'remove files from the working tree and from the index'
@@ -6545,7 +6741,7 @@ _git_commands () {
     submodule:'initialize, update, or inspect submodules'
     subtree:'split repository into subtrees and merge them'
     switch:'switch branches'
-    tag:'create, list, delete or verify tag object signed with GPG'
+    tag:'create, list, delete or verify tags'
     worktree:'manage multiple working dirs attached to the same repository'
   )
   ancillary_manipulator_commands=(
@@ -6606,6 +6802,7 @@ _git_commands () {
     pack-objects:'create packed archive of objects'
     prune-packed:'remove extra objects that are already in pack files'
     read-tree:'read tree information into directory index'
+    replay:'replay commits on a new base, works with bare repos too'
     symbolic-ref:'read and modify symbolic references'
     unpack-objects:'unpack objects from packed archive'
     update-index:'register file contents in the working directory to the index'
@@ -6621,13 +6818,16 @@ _git_commands () {
     diff-tree:'compare content and mode of blobs found via two tree objects'
     for-each-ref:'output information on each ref'
     for-each-repo:'run a git command on a list of repositories'
+    format-rev:'pretty format revisions from stdin'
     get-tar-commit-id:'extract commit ID from an archive created using git archive'
+    last-modified:'show when files were last modified'
     ls-files:'information about files in index/working directory'
     ls-remote:'show references in a remote repository'
     ls-tree:'list contents of a tree object'
     merge-base:'find as good a common ancestor as possible for a merge'
     name-rev:'find symbolic names for given revisions'
     pack-redundant:'find redundant pack files'
+    repo:'retrieve information about repository'
     rev-list:'list commit object in reverse chronological order'
     rev-parse:'pick out and massage parameters for other git commands'
     show-index:'show packed archive index'
@@ -6663,8 +6863,10 @@ _git_commands () {
     mailinfo:'extract patch and authorship from a single email message'
     mailsplit:'split mbox file into a list of files'
     merge-one-file:'standard helper-program to use with git merge-index'
-    patch-id:'compute unique ID for a patch'
-    stripspace:'filter out empty lines')
+    patch-id:'compute unique ID for patches'
+    stripspace:'filter out empty lines'
+    url-parse:'parse and extract git URL components'
+  )
 
   zstyle -a :completion:$curcontext: user-commands user_commands
 
@@ -6675,7 +6877,7 @@ _git_commands () {
 
   local -a aliases
   __git_extract_aliases
-  local cmdtype len dup sep
+  local MATCH MBEGIN MEND cmdtype len dup sep
   local -a allcmds allmatching alts disp expl
 
   zstyle -s ":completion:${curcontext}:" list-separator sep || sep=--
@@ -6779,6 +6981,17 @@ __git_date_formats () {
   _describe -t date-formats 'date format' date_formats -- '( format\:custom\ format )' -S :
 }
 
+(( $+functions[_git_diff_algorithms] )) ||
+_git_diff_algorithms() {
+  _describe -t diff-algorithms 'diff algorithm' '(
+    default\:"basic greedy diff algorithm"
+    myers\:"basic greedy diff algorithm"
+    minimal\:"spend extra time to produce smallest possible diff"
+    patience\:"generate diffs with patience algorithm"
+    histogram\:"generate diffs with histogram algorithm"
+  )'
+}
+
 (( $+functions[_git_diff_filters] )) ||
 _git_diff_filters() {
   local sep
@@ -6849,7 +7062,7 @@ _git_strategy_options() {
     renormalize no-renormalize \
     'find-renames::similarity threshold' \
     subtree:path \
-    'diff-algorithm:algorithm:(patience minimal histogram myers)'
+    'diff-algorithm:algorithm:_git_diff_algorithms'
 }
 
 (( $+functions[__git_encodings] )) ||
@@ -7935,10 +8148,20 @@ __git_tree_files () {
 
 (( $+functions[__git_remote_repositories] )) ||
 __git_remote_repositories () {
-  if compset -P '*:'; then
+  if compset -P ssh://; then
+    if compset -P 1 '*/'; then
+      _remote_files -h ${${${IPREFIX#*//}#*@}%/} -W / -/ -- ssh
+    else
+      compset -P '*@'
+      _ssh_hosts -r/ -S/
+    fi
+  elif [[ $PREFIX == *://* ]]; then
+    _urls
+  elif compset -P '*:'; then
     _remote_files -/ -- ssh
   else
-    _ssh_hosts -S:
+    compset -P '*@'
+    _ssh_hosts -r: -S:
   fi
 }
 
@@ -8172,11 +8395,7 @@ __git_setup_diff_options () {
     '(--minimal --patience --histogram --diff-algorithm)--patience[generate diffs with patience algorithm]'
     '(--minimal --patience --histogram --diff-algorithm)--histogram[generate diffs with histogram algorithm]'
     '(--minimal --patience --histogram --diff-algorithm)*--anchored=[generate diffs using the "anchored diff" algorithm]:text'
-    '(--minimal --patience --histogram --diff-algorithm)--diff-algorithm=[choose a diff algorithm]:diff algorithm:((default\:"basic greedy diff algorithm"
-                                                                                                                    myers\:"basic greedy diff algorithm"
-                                                                                                                    minimal\:"spend extra time to make sure the smallest possible diff is produced"
-                                                                                                                    patience\:"generate diffs with patience algorithm"
-                                                                                                                    histogram\:"generate diffs with histogram algorithm"))'
+    '(--minimal --patience --histogram --diff-algorithm)--diff-algorithm=[choose a diff algorithm]: :_git_diff_algorithms' \
     '--stat=-[generate diffstat instead of patch]:: :__git_guard_diff-stat-width'
     '--stat-width=-[generate diffstat with a given width]:width'
     '--stat-graph-width=-[generate diffstat with a given graph width]:width'
@@ -8208,6 +8427,7 @@ __git_setup_diff_options () {
     "(--color-moved-ws)--no-color-moved-ws=[don't ignore whitespace when performing move detection]"
     "--ita-invisible-in-index[hide 'git add -N' entries from the index]"
     "!(--ita-invisible-in-index)--ita-visible-in-index"
+    '--max-depth=[specify maximum tree depth to recurse]:depth'
     '--no-renames[turn off rename detection]'
     $exclusive_diff_options'--check[warn if changes introduce trailing whitespace or space/tab indents]'
     '--full-index[show full object name of pre- and post-image blob]'
@@ -8225,7 +8445,7 @@ __git_setup_diff_options () {
     '--diff-filter=-[select certain kinds of files for diff]: :_git_diff_filters'
     '-S-[look for differences that add or remove the given string]:string'
     '-G-[look for differences whose added or removed line matches the given regex]:pattern'
-    '--pickaxe-all[when -S finds a change, show all changes in that changeset]'
+    '--pickaxe-all[when -G or -S find a change, show all changes in that changeset]'
     '--pickaxe-regex[treat argument of -S as regular expression]'
     '-O-[output patch in the order of glob-pattern lines in given file]: :_files'
     '--rotate-to=[show the change in specified path first]:path:_directories'
@@ -8301,7 +8521,7 @@ __git_format_placeholders() {
   _alternative \
     'formats:: _describe -t formats "built-in format" builtin_fmts' \
     'user-formats:: _describe -t user-formats "user format" user_fmts' \
-    'custom-formats:: _describe -t custom-formats "custom format" custom_fmts -qS:' \
+    'custom-formats:: _describe -t custom-formats "custom format" custom_fmts -r: -S:' \
   && return
 
   # @todo: still unsupported: more complicated place-holders like %C() and
@@ -8558,11 +8778,13 @@ __git_setup_fetch_options () {
     '(-q --quiet)--progress[force progress reporting]'
     '--show-forced-updates[check for forced-updates on all updated branches]'
     '--set-upstream[set upstream for git pull/fetch]'
-    '--shallow-since=[deepen history of shallow repository based on time]:time' \
-    '*--shallow-exclude=[deepen history of shallow clone by excluding ref]:reference' \
-    '--deepen[deepen history of shallow clone]:number of commits' \
+    '--shallow-since=[deepen history of shallow repository based on time]:time'
+    '*--shallow-exclude=[deepen history of shallow clone by excluding ref]:reference'
+    '--deepen[deepen history of shallow clone]:number of commits'
     \*{-o+,--server-option=}'[send specified string to the server when using protocol version 2]:option'
-    '--negotiation-tip=[only report refs reachable from specified object to the server]:commit:__git_commits' \
+    '--negotiation-restrict=[only report refs reachable from specified object to the server]:commit:__git_commits'
+    '!--negotiation-tip=:commit:__git_commits'
+    '--negotiation-include=[report given commit as "have" in negotiation]:commit:__git_commits'
   )
 }
 

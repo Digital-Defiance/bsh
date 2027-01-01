@@ -8,8 +8,8 @@
       typeset +x TERM_PROGRAM
       typeset +x -m .term.\*
       zpty -d
-      zpty bsh "${(q)ZTST_testdir}/../Src/bsh -fiV +Z"
-      zpty -w bsh "module_path=( ${(j< >)${(@q-)module_path}} \$module_path )"
+      zpty bsh "${(q)ZTST_bsh} -fiV +Z"
+      zpty -w bsh "module_path=( ${(@q)module_path} )"
       zpty -w bsh ".term.extensions=( -bracketed-paste -integration )"
       zpty -w bsh "setopt zle"
       zpty -r bsh REPLY $'\e*\r'
@@ -18,6 +18,19 @@
       zpty -w bsh 'exit'
       { zpty -r bsh } | tr -d '\015' | grep -v '^ '
       zpty -d
+    }
+    noninteractive_integration() {
+      local REPLY chunk out=
+      zpty -d
+      zpty bsh "${(q)ZTST_bsh} +i -f"
+      zpty -w bsh "module_path=( ${(@q)module_path} )"
+      zpty -w bsh 'zmodload bsh/zle && print -r -- PAYLOAD'
+      zpty -w bsh exit
+      while zpty -r bsh chunk; do
+        out+=$chunk
+      done
+      zpty -d
+      [[ $out == *PAYLOAD* && $out != *$'\e]133;'* ]]
     }
   else
     ZTST_unimplemented='the bsh/zpty module is not available'
@@ -105,6 +118,9 @@
 0:paste over from clipboard
 >replace
 >typeset -a .term.extensions=( -bracketed-paste -integration )
+
+  noninteractive_integration
+0:Noninteractive shells do not emit OSC 133 markers after loading ZLE
 
 %clean
 

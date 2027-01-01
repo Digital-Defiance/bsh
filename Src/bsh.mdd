@@ -41,7 +41,7 @@ signames.c: signames1.awk signames2.awk ../config.h @SIGNAL_H@
 sigcount.h: signames.c
 	grep 'define.*SIGCOUNT' signames.c > $@
 
-init.o: bltinmods.list bshpaths.h bshxmods.h
+init.o: bltinmods.list bshpaths.h bshxmods.h patchlevel.h
 
 init.o params.o parse.o: version.h
 
@@ -56,63 +56,66 @@ patchlevel.h: FORCE
 	else \
 	  patchlevel=`cd $(sdir) && git describe --tags --long --abbrev=7 2>/dev/null` || patchlevel=""; \
 	  if [ -z "$$patchlevel" ]; then patchlevel="$(VERSION)-release"; fi; \
-	  echo '#define BSH_PATCHLEVEL "'$$patchlevel'"' > $@.tmp; \
-	  cmp $@ $@.tmp >/dev/null 2>&1 && rm -f $@.tmp || mv -f $@.tmp $@; \
+	  echo '#define BSH_PATCHLEVEL "'$$patchlevel'"' > $@.tmp.$$$$; \
+	  cmp $@ $@.tmp.$$$$ >/dev/null 2>&1 && rm -f $@.tmp.$$$$ || mv -f $@.tmp.$$$$ $@; \
 	fi
 FORCE:
 
 bshcurses.h: ../config.h
 	@if test x$(BSH_CURSES_H) != x; then \
-	  echo "#include <$(BSH_CURSES_H)>" >bshcurses.h; \
+	  echo "#include <$(BSH_CURSES_H)>" >bshcurses.h.tmp.$$$$; \
+	  mv bshcurses.h.tmp.$$$$ bshcurses.h; \
 	else \
 	  echo >bshcurses.h; \
 	fi
 
 bshterm.h: ../config.h
 	@if test x$(BSH_TERM_H) != x; then \
-	  echo "#include <$(BSH_TERM_H)>" >bshterm.h; \
+	  echo "#include <$(BSH_TERM_H)>" >bshterm.h.tmp.$$$$; \
+	  mv bshterm.h.tmp.$$$$ bshterm.h; \
 	else \
 	  echo >bshterm.h; \
 	fi
 
 bshpaths.h: Makemod $(CONFIG_INCS)
-	@echo '#define MODULE_DIR "'$(MODDIR)'"' > bshpaths.h.tmp
-	@if test x$(sitescriptdir) != xno; then \
-	  echo '#define SITESCRIPT_DIR "'$(sitescriptdir)'"' >> bshpaths.h.tmp; \
-	fi
-	@if test x$(scriptdir) != xno; then \
-	  echo '#define SCRIPT_DIR "'$(scriptdir)'"' >> bshpaths.h.tmp; \
-	fi
-	@if test x$(sitefndir) != xno; then \
-	  echo '#define SITEFPATH_DIR "'$(sitefndir)'"' >> bshpaths.h.tmp; \
-	fi
-	@if test x$(fixed_sitefndir) != x; then \
-	  echo '#define FIXED_FPATH_DIR "'$(fixed_sitefndir)'"' >> bshpaths.h.tmp; \
-        fi
-	@if test x$(fndir) != xno; then \
-	  echo '#define FPATH_DIR "'$(fndir)'"' >> bshpaths.h.tmp; \
-	  if test x$(FUNCTIONS_SUBDIRS) != x && \
-	     test x$(FUNCTIONS_SUBDIRS) != xno; then \
-	    fpath_tmp="`grep ' functions=.' \
-	    $(dir_top)/config.modules | sed -e '/^#/d' -e '/ link=no/d' \
-	    -e 's/^.* functions=//'`"; \
-	    fpath_tmp=`for f in $$fpath_tmp; do \
-	      echo $$f | sed -e 's%^Functions/%%' -e 's%/[^/]*$$%%' -e 's%/\*%%'; \
-	    done | grep -v Scripts | sort | uniq`; \
-	    fpath_tmp=`echo $$fpath_tmp | sed 's/ /\", \"/g'`; \
-	    echo "#define FPATH_SUBDIRS { \"$$fpath_tmp\" }" \
-	    >>bshpaths.h.tmp; \
+	@{ \
+	  echo '#define MODULE_DIR "'$(MODDIR)'"'; \
+	  if test x$(sitescriptdir) != xno; then \
+	    echo '#define SITESCRIPT_DIR "'$(sitescriptdir)'"'; \
 	  fi; \
-	fi
-	@if test x$(additionalfpath) != x; then \
-	  fpath_tmp="`echo $(additionalfpath) | sed -e 's:,:\", \":g'`"; \
-	  echo "#define ADDITIONAL_FPATH { \"$$fpath_tmp\" }" >> bshpaths.h.tmp; \
-	fi
-	@if cmp -s bshpaths.h bshpaths.h.tmp; then \
-	    rm -f bshpaths.h.tmp; \
+	  if test x$(scriptdir) != xno; then \
+	    echo '#define SCRIPT_DIR "'$(scriptdir)'"'; \
+	  fi; \
+	  if test x$(sitefndir) != xno; then \
+	    echo '#define SITEFPATH_DIR "'$(sitefndir)'"'; \
+	  fi; \
+	  if test x$(fixed_sitefndir) != x; then \
+	    echo '#define FIXED_FPATH_DIR "'$(fixed_sitefndir)'"'; \
+	  fi; \
+	  if test x$(fndir) != xno; then \
+	    echo '#define FPATH_DIR "'$(fndir)'"'; \
+	    if test x$(FUNCTIONS_SUBDIRS) != x && \
+	       test x$(FUNCTIONS_SUBDIRS) != xno; then \
+	      fpath_tmp="`grep ' functions=.' \
+	      $(dir_top)/config.modules | sed -e '/^#/d' -e '/ link=no/d' \
+	      -e 's/^.* functions=//'`"; \
+	      fpath_tmp=`for f in $$fpath_tmp; do \
+	        echo $$f | sed -e 's%^Functions/%%' -e 's%/[^/]*$$%%' -e 's%/\*%%'; \
+	      done | grep -v Scripts | sort | uniq`; \
+	      fpath_tmp=`echo $$fpath_tmp | sed 's/ /\", \"/g'`; \
+	      echo "#define FPATH_SUBDIRS { \"$$fpath_tmp\" }"; \
+	    fi; \
+	  fi; \
+	  if test x$(additionalfpath) != x; then \
+	    fpath_tmp="`echo $(additionalfpath) | sed -e 's:,:\", \":g'`"; \
+	    echo "#define ADDITIONAL_FPATH { \"$$fpath_tmp\" }"; \
+	  fi; \
+	} > bshpaths.h.tmp.$$$$; \
+	if cmp -s bshpaths.h bshpaths.h.tmp.$$$$; then \
+	    rm -f bshpaths.h.tmp.$$$$; \
 	    echo "\`bshpaths.h' is up to date." ; \
 	else \
-	    mv -f bshpaths.h.tmp bshpaths.h; \
+	    mv -f bshpaths.h.tmp.$$$$ bshpaths.h; \
 	    echo "Updated \`bshpaths.h'." ; \
 	fi
 

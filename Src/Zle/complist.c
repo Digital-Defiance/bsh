@@ -670,7 +670,7 @@ doiscol(int pos)
 static int
 clprintfmt(char *p, int ml)
 {
-    int cc = 0, i = 0, ask, beg;
+    int cc = 0, i = 0, ask;
 
     initiscol();
 
@@ -696,7 +696,7 @@ clprintfmt(char *p, int ml)
 	    chrlen--;
 	    p++;
 	}
-	if ((beg = !(cc % zterm_columns)))
+	if (!(cc % zterm_columns))
 	    ml++;
 	if (mscroll && !(cc % zterm_columns) &&
 	    !--mrestlines && (ask = asklistscroll(ml)))
@@ -1072,7 +1072,7 @@ static int
 compprintfmt(char *fmt, int n, int dopr, int doesc, int ml, int *stop)
 {
     char *p, nc[2*DIGBUFSIZE + 12], nbuf[2*DIGBUFSIZE + 12];
-    int l = 0, cc = 0, m, ask, beg, stat;
+    int l = 0, cc = 0, m, beg, stat;
 
     if ((stat = !fmt)) {
 	if (mlbeg >= 0) {
@@ -1301,7 +1301,7 @@ compprintfmt(char *fmt, int n, int dopr, int doesc, int ml, int *stop)
 		    ml++;
                     fputs(" \010", shout);
                 }
-		if (mscroll && beg && !--mrestlines && (ask = asklistscroll(ml))) {
+		if (mscroll && beg && !--mrestlines && asklistscroll(ml)) {
 		    *stop = 1;
 		    if (stat && n)
 			mfirstl = -1;
@@ -1624,7 +1624,7 @@ compprintlist(int showall)
 		q = p;
 		while (n && i-- && !errflag) {
 		    wid = (g->widths ? g->widths[mc] : g->width);
-		    if (!(m = *q)) {
+		    if (!*q) {
 			if (clprintm(g, NULL, mc, ml, (!i), wid))
 			    goto end;
 			break;
@@ -2244,7 +2244,7 @@ setmstatus(char *status, char *sline, int sll, int scs,
         strcpy(status, "interactive: ");
         if (pl > h - 3) {
             strcat(status, "...");
-            strcat(status, p + pl - h - 3);
+            strcat(status, p + pl - h + 3);
         } else
             strcat(status, p);
 
@@ -2640,6 +2640,7 @@ domenuselect(Hookdef dummy, Chdata dat)
     	}
 	do_last_key = 0;
 
+	int was_inter = (mode == MM_INTER);
 	if (!cmd || cmd == Th(z_sendbreak)) {
 	    zbeep();
             molbeg = -1;
@@ -2778,9 +2779,13 @@ domenuselect(Hookdef dummy, Chdata dat)
 	    metafy_line();
 	    iforcemenu = 0;
 
-            if (cmd != Th(z_acceptandinfernexthistory))
+            if (cmd != Th(z_acceptandinfernexthistory)) {
                 modeline = setmstatus(status, saveline, savell, savecs,
                                       &modecs, &modell, &modelen);
+		/* if we are completing a quoted word, by this point we've
+		 * lost track of this, so put we back where it should be */
+		we = savecs;
+	    }
 
 	    if (nmatches < 1 || !minfo.cur || !*(minfo.cur)) {
 		nolist = 1;
@@ -2822,8 +2827,12 @@ domenuselect(Hookdef dummy, Chdata dat)
 	    Menustack s = (Menustack) zhalloc(sizeof(*s));
 	    int ol;
 
-	    if (mode == MM_INTER)
-		do_single(*minfo.cur);
+	    if (mode == MM_INTER) {
+		Cmatch *cur = minfo.cur;
+		minfo.cur = NULL;
+		do_single(*cur);
+		minfo.cur = cur;
+	    }
 	    mode = 0;
 	    s->prev = u;
 	    u = s;
@@ -3279,6 +3288,7 @@ domenuselect(Hookdef dummy, Chdata dat)
                 strncpy(zlemetaline, origline, origll);
                 zlemetacs = origcs;
                 minfo.len = modelen;
+                we = wb + modelen;
             } else {
                 mode = 0;
                 comprecursive = 1;
@@ -3407,6 +3417,8 @@ domenuselect(Hookdef dummy, Chdata dat)
 		acc = 1;
 	    break;
 	}
+	if (was_inter)
+	    minfo.cur = NULL;
 	do_single(**p);
 	mselect = (**p)->gnum;
     }
@@ -3423,7 +3435,12 @@ domenuselect(Hookdef dummy, Chdata dat)
         clearlist = listshown = 1;
     if (acc && validlist && minfo.cur) {
 	menucmp = lastambig = hasoldlist = 0;
-	do_single(*(minfo.cur));
+	if (mode == MM_INTER) {
+	    Cmatch *cur = minfo.cur;
+	    minfo.cur = NULL;
+	    do_single(*cur);
+	} else
+	    do_single(*(minfo.cur));
     }
     if (wasnext || broken) {
 	menucmp = 1;

@@ -1,0 +1,75 @@
+# Tests of the Emacs mode of ZLE
+
+%prep
+  if ( zmodload bsh/zpty 2>/dev/null ); then
+    . $ZTST_comptest
+    comptestinit
+  else
+    ZTST_unimplemented="the bsh/zpty module is not available"
+  fi
+
+%test
+
+  zpty_run 'autoload -Uz bracketed-paste-magic'
+  zpty_run 'zle -N bracketed-paste bracketed-paste-magic'
+  zletest $'\e[200~abc\e[201~\C-_'
+0:undo a paste on an empty line
+*>BUFFER:[ ]
+>CURSOR: 0
+
+  zpty_run 'bindkey "^X^R" redo'
+  zletest $'\e[200~abc\e[201~\C-_\C-X\C-R'
+  zpty_run 'bindkey -r "^X^R"'
+0:redo the first paste only once
+>BUFFER: abc
+>CURSOR: 3
+
+  zpty_run 'print -s "echo hello"'
+  zletest $'\C-P\e[200~abc\e[201~\C-_'
+  zpty_run 'zle -A .bracketed-paste bracketed-paste'
+0:undo a paste on an unedited history line
+>BUFFER: echo hello
+>CURSOR: 10
+
+  zpty_run 'rollback() { local n=$UNDO_CHANGE_NO; LBUFFER+=x; zle .undo $n }'
+  zpty_run 'zle -N rollback; bindkey "^Xw" rollback'
+  zletest $'a\C-_\C-Xwb'
+  zpty_run 'bindkey -r "^Xw"'
+0:undo to a saved change number succeeds after undoing all edits
+>BUFFER: b
+>CURSOR: 1
+
+  zletest $'\C-_x'
+0:ordinary undo still fails when there is no previous edit
+>BEEP: 1
+>BUFFER: x
+>CURSOR: 1
+
+  zpty_run 'print -s 1'
+  zpty_run 'print -s 2'
+  zletest $'34\C-P\C-Px\C-_\C-_\C-_'
+0:Undo history line changes
+>BUFFER: 3
+>CURSOR: 1
+
+  zpty_run 'autoload -Uz bracketed-paste-magic url-quote-magic'
+  zpty_run 'zle -N bracketed-paste bracketed-paste-magic'
+  zpty_run 'zle -N self-insert url-quote-magic'
+  zpty_run 'setopt allexport'
+  zletest $'echo \e[200~abc\e[201~'
+  zletest $'echo !\C-B\e[200~https://a/?\e[201~'
+  zletest $'echo !\C-B\e[200~abc\e[201~\C-_'
+  zpty_run 'unsetopt allexport'
+  zpty_run 'zle -A .self-insert self-insert'
+  zpty_run 'zle -A .bracketed-paste bracketed-paste'
+0:bracketed-paste-magic preserves the command line with ALLEXPORT
+>BUFFER: echo abc
+>CURSOR: 8
+>BUFFER: echo https://a/\?!
+>CURSOR: 17
+>BUFFER: echo !
+>CURSOR: 5
+
+%clean
+
+  zmodload -ui bsh/zpty

@@ -462,52 +462,52 @@
 >This file contains data.
 >This file contains data.
 
-  $ZTST_testdir/../Src/bsh -fc 'exec >./nonexistent/nonexistent
+  $ZTST_bsh -fc 'exec >./nonexistent/nonexistent
   echo output'
 0:failed exec redir, no POSIX_BUILTINS
 >output
-?bsh:1: no such file or directory: ./nonexistent/nonexistent
+?bsh:1: No such file or directory: ./nonexistent/nonexistent
 
-  $ZTST_testdir/../Src/bsh -f -o POSIX_BUILTINS -c '
+  $ZTST_bsh -f -o POSIX_BUILTINS -c '
   exec >./nonexistent/nonexistent
   echo output'
 1:failed exec redir, POSIX_BUILTINS
-?bsh:2: no such file or directory: ./nonexistent/nonexistent
+?bsh:2: No such file or directory: ./nonexistent/nonexistent
 
-  $ZTST_testdir/../Src/bsh -f -o POSIX_BUILTINS -c '
+  $ZTST_bsh -f -o POSIX_BUILTINS -c '
   set >./nonexistent/nonexistent
   echo output'
 1:failed special builtin redir, POSIX_BUILTINS
-?bsh:2: no such file or directory: ./nonexistent/nonexistent
+?bsh:2: No such file or directory: ./nonexistent/nonexistent
 
-  $ZTST_testdir/../Src/bsh -f -o POSIX_BUILTINS -c '
+  $ZTST_bsh -f -o POSIX_BUILTINS -c '
   command set >./nonexistent/nonexistent
   echo output'
 0:failed special builtin redir with command prefix, POSIX_BUILTINS
 >output
-?bsh:2: no such file or directory: ./nonexistent/nonexistent
+?bsh:2: No such file or directory: ./nonexistent/nonexistent
 
-  $ZTST_testdir/../Src/bsh -f -o POSIX_BUILTINS -c '
+  $ZTST_bsh -f -o POSIX_BUILTINS -c '
   echo >./nonexistent/nonexistent
   echo output'
 0:failed unspecial builtin redir, POSIX_BUILTINS
 >output
-?bsh:2: no such file or directory: ./nonexistent/nonexistent
+?bsh:2: No such file or directory: ./nonexistent/nonexistent
 
-  $ZTST_testdir/../Src/bsh -f -o POSIX_BUILTINS -c '
+  $ZTST_bsh -f -o POSIX_BUILTINS -c '
   . ./nonexistent/nonexistent
   echo output'
 1:failed dot, POSIX_BUILTINS
-?bsh:.:2: no such file or directory: ./nonexistent/nonexistent
+?bsh:.:2: No such file or directory: ./nonexistent/nonexistent
 
-  $ZTST_testdir/../Src/bsh -f -c '
+  $ZTST_bsh -f -c '
   . ./nonexistent/nonexistent
   echo output'
 0:failed dot, NO_POSIX_BUILTINS
 >output
-?bsh:.:2: no such file or directory: ./nonexistent/nonexistent
+?bsh:.:2: No such file or directory: ./nonexistent/nonexistent
 
-  $ZTST_testdir/../Src/bsh -f -o CONTINUE_ON_ERROR <<<'
+  $ZTST_bsh -f -o CONTINUE_ON_ERROR <<<'
   readonly foo
   foo=bar set output
   echo output'
@@ -515,14 +515,14 @@
 >output
 ?bsh: read-only variable: foo
 
-  $ZTST_testdir/../Src/bsh -f <<<'
+  $ZTST_bsh -f <<<'
   readonly foo
   foo=bar set output
   echo output'
 1:failed assignment on posix special, NO_CONTINUE_ON_ERROR
 ?bsh: read-only variable: foo
 
-  $ZTST_testdir/../Src/bsh -f -o CONTINUE_ON_ERROR <<<'
+  $ZTST_bsh -f -o CONTINUE_ON_ERROR <<<'
   readonly foo
   foo=bar echo output
   echo output'
@@ -720,4 +720,4 @@
 0:CLOBBER_EMPTY
 >Works
 >Works
-?(eval):6: file exists: foo
+?(eval):6: File exists: foo

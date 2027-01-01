@@ -1100,8 +1100,10 @@ callmathfunc(char *o)
 			break;
 		}
 	    }
-	    if (*a && !errflag)
-		zerr("bad math expression: illegal character: %c", *a);
+	    if (*a && !errflag) {
+		convchar_t wa = unmeta_one(a, NULL);
+		zerr("bad math expression: invalid character: %c", wa);
+	    }
 	    if (!errflag) {
 		if (argc >= f->minargs && (f->maxargs < 0 ||
 					   argc <= f->maxargs)) {
@@ -1493,10 +1495,14 @@ matheval(char *s)
 	x.u.l = 0;
 	return x;
     }
+    bsh_eval_context_push("math");
     x = mathevall(s, MPREC_TOP, &junk);
+    bsh_eval_context_pop();
     mtok = xmtok;
-    if (*junk)
-	zerr("bad math expression: illegal character: %c", *junk);
+    if (*junk) {
+	convchar_t j = unmeta_one(junk, NULL);
+	zerr("bad math expression: invalid character: %c", j);
+    }
     return x;
 }
 
@@ -1531,7 +1537,9 @@ mathevalarg(char *s, char **ss)
 	zerr("bad math expression: empty string");
 	return (zlong)0;
     }
+    bsh_eval_context_push("math");
     x = mathevall(s, MPREC_ARG, ss);
+    bsh_eval_context_pop();
     if (mtok == COMMA)
 	(*ss)--;
     mtok = xmtok;

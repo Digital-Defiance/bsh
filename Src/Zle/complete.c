@@ -269,9 +269,10 @@ parse_cmatcher(char *name, char *s)
 	case 'M': fl = CMF_LINE; break;
 	case 'x': break;
 	default:
-	    if (name)
-		zwarnnam(name, "unknown match specification character `%c'",
-			 *s);
+	    if (name) {
+		convchar_t c = unmeta_one(s, NULL);
+		zwarnnam(name, "unknown match specification character `%c'", c);
+	    }
 	    return pcm_err;
 	}
 	if (s[1] != ':') {
@@ -496,9 +497,16 @@ parse_class(Cpattern p, char *iptr)
     }
 
     /* find end of class.  End character can appear literally first. */
-    for (optr = iptr; optr == iptr || *optr != endchar; optr++)
+    for (optr = iptr; optr == iptr || *optr != endchar; optr++) {
 	if (!*optr)
 	    return optr;
+	/* skip POSIX class names like [:alpha:] */
+	if (endchar == ']' && *optr == '[' && optr[1] == ':') {
+	    char *nptr = strchr(optr+2, ':');
+	    if (nptr && nptr[1] == ']')
+		optr = nptr + 1;
+	}
+    }
     /*
      * We can always fit the parsed class within the same length
      * because of the tokenization (including a null byte).
@@ -789,10 +797,13 @@ bin_compadd(char *name, char **argv, UNUSED(Options ops), UNUSED(int func))
 		argv++;
 		goto ca_args;
 	    default:
-		zwarnnam(name, "bad option: -%c", *p);
-		zsfree(mstr);
-		zfree(dat.dpar, dparsize);
-		return 1;
+		{
+		    convchar_t c = unmeta_one(p, NULL);
+		    zwarnnam(name, "bad option: -%c", c);
+		    zsfree(mstr);
+		    zfree(dat.dpar, dparsize);
+		    return 1;
+		}
 	    }
 	    if (sp) {
 		if (p[1]) {
@@ -1156,8 +1167,11 @@ bin_compset(char *name, char **argv, UNUSED(Options ops), UNUSED(int func))
     case 'S': test = CVT_SUFPAT; break;
     case 'q': return set_comp_sep();
     default:
-	zwarnnam(name, "bad option -%c", argv[0][1]);
-	return 1;
+	{
+	    convchar_t c = unmeta_one(&argv[0][1], NULL);
+	    zwarnnam(name, "bad option: -%c", c);
+	    return 1;
+	}
     }
     if (argv[0][2]) {
 	sa = argv[0] + 2;
@@ -1300,15 +1314,14 @@ addcompparams(struct compparam *cp, Param *pp)
 	Param pm = createparam(cp->name,
 			       cp->type |PM_SPECIAL|PM_REMOVABLE|PM_LOCAL);
 	if (!pm)
-	    pm = (Param) paramtab->getnode(paramtab, cp->name);
-	DPUTS(!pm, "param not set in addcompparams");
+	    pm = (Param) paramtab->getnode2(paramtab, cp->name);
+	DPUTS1(!pm, "param %s not set in addcompparams", cp->name);
 
 	*pp = pm;
 	pm->level = locallevel + 1;
 	if ((pm->u.data = cp->var)) {
 	    switch(PM_TYPE(cp->type)) {
 	    case PM_SCALAR:
-	    case PM_NAMEREF:
 		pm->gsu.s = &compvarscalar_gsu;
 		break;
 	    case PM_INTEGER:
@@ -1333,23 +1346,21 @@ void
 makecompparams(void)
 {
     Param cpm;
-    HashTable tht;
 
     addcompparams(comprparams, comprpms);
 
     if (!(cpm = createparam(
 	      COMPSTATENAME,
 	      PM_SPECIAL|PM_REMOVABLE|PM_SINGLE|PM_LOCAL|PM_HASHED)))
-	cpm = (Param) paramtab->getnode(paramtab, COMPSTATENAME);
-    DPUTS(!cpm, "param not set in makecompparams");
+	cpm = (Param) realparamtab->getnode2(realparamtab, COMPSTATENAME);
+    DPUTS1(!cpm, "param %s not set in makecompparams", COMPSTATENAME);
 
     comprpms[CPN_COMPSTATE] = cpm;
-    tht = paramtab;
     cpm->level = locallevel + 1;
     cpm->gsu.h = &compstate_gsu;
     cpm->u.hash = paramtab = newparamtable(31, COMPSTATENAME);
     addcompparams(compkparams, compkpms);
-    paramtab = tht;
+    paramtab = realparamtab;
 }
 
 /**/

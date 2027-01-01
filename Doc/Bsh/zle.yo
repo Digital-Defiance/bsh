@@ -56,6 +56,7 @@ menu(User-Defined Widgets)
 menu(Standard Widgets)
 menu(Terminal Extensions)
 menu(Character Highlighting)
+menu(Cursor Shape and Color)
 endmenu()
 
 texinode(Keymaps)(Zle Builtins)()(Bsh Line Editor)
@@ -821,6 +822,13 @@ The offset of the cursor, within the edit buffer.  This is in the range
 Attempts to move the cursor outside the buffer will result in the
 cursor being moved to the appropriate end of the buffer.
 )
+vindex(CURSOR_FORM)
+item(tt(CURSOR_FORM) (scalar))(
+The name of a custom context to allow the shape and color of the cursor to be
+changed. The context is looked up in tt(zle_cursorform) and applies for as long
+as the line editor is active or until the variable is changed or unset from a ZLE
+Widget.
+)
 vindex(CUTBUFFER)
 item(tt(CUTBUFFER) (scalar))(
 The last item cut using one of the `tt(kill-)' commands; the string
@@ -1457,8 +1465,8 @@ is available in the mini-buffer.  Keys are looked up in the special
 tt(isearch) keymap, and if not found there in the main keymap (note
 that by default the tt(isearch) keymap is empty).
 An interrupt signal, as defined by the stty
-setting, will stop the search and go back to the original line.  An undefined
-key will have the same effect.  Note that the following always
+setting, will stop the search and go back to the original line.
+Note that the following always
 perform the same task within incremental searches and cannot be
 replaced by user defined widgets, nor can the set of functions
 be extended.  The supported functions are:
@@ -1495,9 +1503,9 @@ item(tt(clear-screen))(
 Clear the screen, remaining in incremental search mode.
 )
 item(tt(history-incremental-search-backward))(
-Find the next occurrence of the contents of the mini-buffer. If the
-mini-buffer is empty, the most recent previously used search string is
-reinstated.
+Find the next occurrence of the contents of the mini-buffer or change
+the current search direction. If the mini-buffer is empty, the most
+recent previously used search string is reinstated.
 )
 item(tt(history-incremental-search-forward))(
 Invert the sense of the search.
@@ -1515,14 +1523,11 @@ Redisplay the command line, remaining in incremental search mode.
 item(tt(vi-cmd-mode))(
 Select the `tt(vicmd)' keymap;
 the `tt(main)' keymap (insert mode) will be selected initially.
-
-In addition, the modifications that were made while in vi insert mode are
-merged to form a single undo event.
 )
 xitem(tt(vi-repeat-search))
 item(tt(vi-rev-repeat-search))(
-Repeat the search.  The direction of the search is indicated in the
-mini-buffer.
+Repeat the search.  The search direction is relative to the original
+rather than the previous search.
 )
 enditem()
 
@@ -2240,6 +2245,9 @@ tindex(vi-cmd-mode)
 item(tt(vi-cmd-mode) (tt(^X^V)) (unbound) (tt(^[)))(
 Enter command mode; that is, select the `tt(vicmd)' keymap.
 Yes, this is bound by default in emacs mode.
+
+In addition, the modifications that were made while in vi insert mode are
+merged to form a single undo event.
 )
 tindex(vi-caps-lock-panic)
 item(tt(vi-caps-lock-panic))(
@@ -2712,7 +2720,7 @@ termcap and the tt(COLORTERM) environment variable.
 )
 enditem()
 
-texinode(Character Highlighting)()(Terminal Extensions)(Bsh Line Editor)
+texinode(Character Highlighting)(Cursor Shape and Color)(Terminal Extensions)(Bsh Line Editor)
 sect(Character Highlighting)
 
 vindex(zle_highlight, setting)
@@ -2977,8 +2985,8 @@ special array parameter tt(region_highlight); see
 ifnzman(noderef(Zle Widgets))\
 ifzman(above).
 
-texinode(Cursor Shape and Color)()()(Character Highlighting)
-subsect(Cursor Shape and Color)
+texinode(Cursor Shape and Color)()(Character Highlighting)(Bsh Line Editor)
+sect(Cursor Shape and Color)
 cindex(cursor shape)
 cindex(cursor color)
 
@@ -2986,14 +2994,16 @@ vindex(zle_cursorform, setting)
 Some terminals support the ability to change the shape and color of the cursor.
 On such terminals, the line editor will use cursor styles appropriate to
 different contexts. This is controlled via the array parameter
-tt(zle_cursorform). To disable all cursor changes, see the tt(.term.extensions)
-parameter.
+tt(zle_cursorform).
 
 Each element of the array should consist of a word indicating a context
 followed by a colon, then a comma-separated list of properties describing the
-shape and color to apply to the cursor.
+shape and color to apply to the cursor. All cursor changes may be disabled
+with the following setting:
 
-The available contexts follow with the default value shown in
+example(zle_cursorform=(none))
+
+The available predefined contexts follow with the default value shown in
 parentheses. Where no default is given, the terminal's default is applied:
 
 startitem()
@@ -3032,7 +3042,22 @@ item(tt(visual))(
 Used when vi visual mode is active. The visual selection always includes the
 cursor position so the same advice as for tt(regionstart) applies.
 )
+item(tt(base) (tt(steady)))(
+Used as a baseline for all other contexts and when resetting the cursor after
+the line editor ceases to be active. Only those cursor attributes that have
+been otherwise altered will be set according to a value given for this context.
+
+This exists because many terminals don't provide a way to reset the cursor to
+its default state nor to set the shape independently of the blinking status. It
+may be useful if your cursor is not correctly restored when the line editor
+becomes inactive. It is best that the value reflects the default state of the
+terminal's cursor but can be set to tt(none) where the terminal does support
+resetting the cursor.
+)
 enditem()
+
+User-defined ZLE widgets can implement additional custom contexts by setting
+the tt(CURSOR_FORM) parameter.
 
 The available cursor shapes are tt(none), tt(bar), tt(block), tt(underline) and
 tt(hidden). Additionally, you can specify either tt(blink) or tt(steady) to

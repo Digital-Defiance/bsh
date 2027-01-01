@@ -130,6 +130,11 @@ vigetkey(void)
     Keymap mn = openkeymap("main");
     char m[3], *str;
     Thingy cmd;
+    int nochg = vichgflag;
+
+    vichgflag = 2;
+    cursor_form();
+    vichgflag = nochg;
 
     if (getbyte(0L, NULL, 1) == EOF)
 	return ZLEEOF;
@@ -150,7 +155,11 @@ vigetkey(void)
 	ZLE_CHAR_T sav = zleline[zlecs];
 
 	zleline[zlecs] = '^';
+	cursor_special = 1;
+	vichgflag = 2;
 	zrefresh();
+	vichgflag = nochg;
+	cursor_special = 0;
 	getfullchar(0);
 	zleline[zlecs] = sav;
 	if(LASTFULLCHAR == ZLEEOF)
@@ -233,9 +242,10 @@ getvirange(int wf)
 	/* It is an error to use a non-movement command to delimit the *
 	 * range.  We here reject the case where the command modified  *
 	 * the line, or selected a different history line.             */
-	if (histline != hist1 || zlell != lastll || memcmp(zleline, lastline, zlell)) {
+	if (histline != hist1 || zlell != lastll || ZS_memcmp(zleline, lastline, zlell)) {
 	    histline = hist1;
 	    ZS_memcpy(zleline, lastline, zlell = lastll);
+	    zleline[zlell] = ZWC('\0');
 	    zlecs = pos;
 	    mark = mpos;
 	    virangeflag = 0;
@@ -360,7 +370,7 @@ viinsert(UNUSED(char **args))
 
 /*
  * Go to vi insert mode when we first start the line editor.
- * Iniialises some other stuff.
+ * Initialises some other stuff.
  */
 
 /**/
@@ -836,11 +846,12 @@ viindent(UNUSED(char **args))
     }
     oldcs = zlecs;
     /* add a tab to the beginning of each line within range */
-    while (zlecs <= c2 + 1) {
+    while (zlecs <= c2) {
 	if (zleline[zlecs] == '\n') { /* leave blank lines alone */
 	    ++zlecs;
 	} else {
 	    spaceinline(1);
+	    c2++;
 	    zleline[zlecs] = '\t';
 	    zlecs = findeol() + 1;
 	}
@@ -873,8 +884,10 @@ viunindent(UNUSED(char **args))
     oldcs = zlecs;
     /* remove a tab from the beginning of each line within range */
     while (zlecs < c2) {
-	if (zleline[zlecs] == '\t')
+	if (zleline[zlecs] == '\t') {
 	    foredel(1, 0);
+	    c2--;
+	}
 	zlecs = findeol() + 1;
     }
     /* go back to the first line of the range */
@@ -1001,11 +1014,12 @@ viswapcase(UNUSED(char **args))
 int
 vicapslockpanic(UNUSED(char **args))
 {
+    ZLE_INT_T ch;
     clearlist = 1;
     zbeep();
     statusline = "press a lowercase key to continue";
     zrefresh();
-    while (!ZC_ilower(getfullchar(0)));
+    while (!ZC_ilower(ch = getfullchar(0)) && ch != ZLEEOF);
     statusline = NULL;
     return 0;
 }
@@ -1017,7 +1031,7 @@ visetbuffer(char **args)
     ZLE_INT_T ch;
     const ZLE_CHAR_T *match = ZWS("_*+");
     int registermod[] = { MOD_NULL, MOD_PRI, MOD_CLIP };
-    ZLE_CHAR_T *found;
+    const ZLE_CHAR_T *found;
 
     if (*args) {
 	ch = **args;
@@ -1098,13 +1112,19 @@ vipoundinsert(UNUSED(char **args))
 int
 viquotedinsert(char **args)
 {
+    int nochg = vichgflag;
 #ifndef HAS_TIO
     struct sgttyb sob;
 #endif
 
     spaceinline(1);
     zleline[zlecs] = '^';
+
+    vichgflag = 2;
+    cursor_special = 1;
     zrefresh();
+    vichgflag = nochg;
+    cursor_special = 0;
 #ifndef HAS_TIO
     sob = shttyinfo.sgttyb;
     sob.sg_flags = (sob.sg_flags | RAW) & ~ECHO;

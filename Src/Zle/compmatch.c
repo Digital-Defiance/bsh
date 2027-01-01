@@ -189,7 +189,7 @@ free_cline(Cline l)
 Cline
 cp_cline(Cline l, int deep)
 {
-    Cline r = NULL, *p = &r, t, lp = NULL;
+    Cline r = NULL, *p = &r, t;
 
     while (l) {
 	if ((t = freecl))
@@ -203,7 +203,7 @@ cp_cline(Cline l, int deep)
 	    if (t->suffix)
 		t->suffix = cp_cline(t->suffix, 0);
 	}
-	*p = lp = t;
+	*p = t;
 	p = &(t->next);
 	l = l->next;
     }
@@ -1250,8 +1250,6 @@ comp_match(char *pfx, char *sfx, char *w, Patprog cp, Cline *clp, int qu,
 	} else
 	    *exact = !strcmp(pfx, w);
     }
-    if (!qu)
-	hasunqu = 1;
 
     return r;
 }
@@ -2046,7 +2044,7 @@ join_strs(int la, char *sa, int lb, char *sb)
 						NULL, 0);
 			    if (rr <= convlen) {
 				ptrdiff_t diff = rp - rs;
-				int alloclen = (convlen > 20) ? convlen : 20;
+				int alloclen = (convlen >= 20) ? convlen + 1 : 20;
 
 				rs = realloc(rs, (rl += alloclen));
 				rr += alloclen;
@@ -2088,7 +2086,7 @@ join_strs(int la, char *sa, int lb, char *sb)
 	    lb--;
 	}
     }
-    if (la || lb)
+    if (la || lb || !rp)
 	return NULL;
 
     *rp = '\0';
@@ -2219,7 +2217,7 @@ join_sub(Cmdata md, char *str, int len, int *mlen, int sfx, int join)
 	int t;
 
 	if (sfx) {
-	    ow += ol; nw += nl;
+	    ow += ol;
 	}
 	for (t = 0, ms = bmatchers; ms && !t; ms = ms->next) {
 	    mp = ms->matcher;
@@ -2264,7 +2262,7 @@ join_sub(Cmdata md, char *str, int len, int *mlen, int sfx, int join)
 		    else
 			mw = nw - (sfx ? mp->wlen : 0);
 
-		    if ((bl = bld_line(mp, line, mw, (t ? nw : ow),
+		    if ((bl = bld_line(mp, line, mw, (t ? nw - (sfx ? nl : 0) : str),
 				       (t ? nl : ol), sfx)))  {
 			/* Yep, one of the lines matched the other
 			 * string. */

@@ -48,6 +48,8 @@ static const struct gsu_scalar buffer_gsu =
 { get_buffer, set_buffer, zleunsetfn };
 static const struct gsu_scalar context_gsu =
 { get_context, nullstrsetfn, zleunsetfn };
+static const struct gsu_scalar cursorform_gsu =
+{ strvargetfn, set_cursorform, zleunsetfn };
 static const struct gsu_scalar cutbuffer_gsu =
 { get_cutbuffer, set_cutbuffer, unset_cutbuffer };
 static const struct gsu_scalar keymap_gsu =
@@ -146,6 +148,7 @@ static struct zleparam {
 	NULL },
     { "CURSOR",  PM_INTEGER, GSU(cursor_gsu),
 	NULL },
+    { "CURSOR_FORM", PM_SCALAR, GSU(cursorform_gsu), (void *) &custom_cursor_form },
     { "CUTBUFFER", PM_SCALAR, GSU(cutbuffer_gsu), NULL },
     { "HISTNO", PM_INTEGER, GSU(histno_gsu), NULL },
     { "KEYMAP", PM_SCALAR | PM_READONLY, GSU(keymap_gsu), NULL },
@@ -198,16 +201,15 @@ makezleparams(int ro)
 
     for(zp = zleparams; zp->name; zp++) {
 	Param pm = createparam(zp->name, (zp->type |PM_SPECIAL|PM_REMOVABLE|
-					  PM_LOCAL|(ro ? PM_READONLY : 0)));
+		PM_LOCAL|((ro && zp->data != &custom_cursor_form) ? PM_READONLY : 0)));
 	if (!pm)
-	    pm = (Param) paramtab->getnode(paramtab, zp->name);
-	DPUTS(!pm, "param not set in makezleparams");
+	    pm = (Param) realparamtab->getnode2(realparamtab, zp->name);
+	DPUTS1(!pm, "param %s not set in makezleparams", zp->name);
 
 	pm->level = locallevel + 1;
 	pm->u.data = zp->data;
 	switch(PM_TYPE(zp->type)) {
 	    case PM_SCALAR:
-	    case PM_NAMEREF:
 		pm->gsu.s = zp->gsu;
 		break;
 	    case PM_ARRAY:
@@ -247,8 +249,10 @@ set_buffer(UNUSED(Param pm), char *x)
     if(x) {
 	setline(x, 0);
 	zsfree(x);
-    } else
+    } else {
 	viinsbegin = zlecs = zlell = 0;
+	zleline[zlell] = ZWC('\0');
+    }
     fixsuffix();
     menucmp = 0;
 }
@@ -342,6 +346,7 @@ set_lbuffer(UNUSED(Param pm), char *x)
     ZS_memmove(zleline + len, zleline + zlecs, zlell - zlecs);
     ZS_memcpy(zleline, y, len);
     zlell = zlell - zlecs + len;
+    zleline[zlell] = ZWC('\0');
     zlecs = len;
     zsfree(x);
     if (len)
@@ -371,6 +376,7 @@ set_rbuffer(UNUSED(Param pm), char *x)
     else
 	y = ZWS(""), len = 0;
     sizeline(zlell = zlecs + len);
+    zleline[zlell] = ZWC('\0');
     ZS_memcpy(zleline + zlecs, y, len);
     zsfree(x);
     if (len)
@@ -615,6 +621,15 @@ get_suffixactive(UNUSED(Param pm))
 }
 
 /**/
+static void
+set_cursorform(UNUSED(Param pm), char *x)
+{
+    strvarsetfn(pm, x);
+    zle_set_cursorform();
+    cursor_form();
+}
+
+/**/
 static char *
 get_cutbuffer(UNUSED(Param pm))
 {
@@ -750,6 +765,14 @@ unset_killring(Param pm, int exp)
 static void
 set_register(Param pm, char *value)
 {
+    set_register_buf(pm, value);
+    zsfree(value);
+}
+
+/**/
+static void
+set_register_buf(Param pm, char *value)
+{
     int n = 0;
     int offset = -1;
     Cutbuffer vbuf;
@@ -767,8 +790,12 @@ set_register(Param pm, char *value)
     }
 
     vbuf = &vibuf[*pm->node.nam - offset];
+    if (vbuf->buf)
+	free(vbuf->buf);
     if (*value)
 	vbuf->buf = stringaszleline(value, 0, &n, NULL, NULL);
+    else
+	vbuf->buf = NULL;
     vbuf->len = n;
 }
 
@@ -776,7 +803,7 @@ set_register(Param pm, char *value)
 static void
 unset_register(Param pm, UNUSED(int exp))
 {
-    set_register(pm, "");
+    set_register_buf(pm, "");
 }
 
 /**/
@@ -846,7 +873,7 @@ set_registers(Param pm, HashTable ht)
             v.arr = NULL;
             v.pm = (Param) hn;
 
-	    set_register(v.pm, getstrvalue(&v));
+	    set_register_buf(v.pm, getstrvalue(&v));
         }
     if (ht != pm->u.hash)
 	deleteparamtable(ht);
@@ -944,20 +971,16 @@ get_context(UNUSED(Param pm))
     switch (zlecontext) {
     case ZLCON_LINE_CONT:
 	return "cont";
-	break;
 
     case ZLCON_SELECT:
 	return "select";
-	break;
 
     case ZLCON_VARED:
 	return "vared";
-	break;
 
     case ZLCON_LINE_START:
     default:
 	return "start";
-	break;
     }
 }
 

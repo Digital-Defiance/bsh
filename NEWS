@@ -78,16 +78,29 @@ README to see if you are affected.
 
 In region_highlight and zle_highlight, italic and faint can be
 specified as font attributes for terminals that support them.
+Additionally, a layer number can be specified using layer= to indicate
+precedence where highlighted regions overlap, and colours can be mixed
+with a previous layer's using opacity=.
 
-Highlighting groups can be referenced in region_highlight,
-zle_highlight, WATCHFMT and completion explanation strings for
-common attribute combinations and a layer can be specified to
-indicate precedence where highlighted regions overlap.
-Highlighting groups are also supported in the prompt via a new %H
-prompt escape.
+Highlighting groups with arbitrary text attribute combinations can be
+defined via the .zle.hlgroups parameter. These groups can be referenced
+by name in region_highlight and zle_highlight via hl=, and in prompt
+expansion, WATCHFMT, and completion explanation strings via the %H
+escape sequence.
 
 Ellipsis markers shown by the line editor to indicate where the line
 doesn't fit in the terminal can be highlighted.
+
+The shell now keeps track of various terminal settings and capabilities,
+such as support for 24-bit colour, via .term.extensions and related
+parameters. By default the terminal is queried to determine the
+appropriate values when ZLE starts.
+
+The bsh/nearcolor module is automatically loaded when an RGB hex triplet
+is used and the terminal doesn't support 24-bit colour.
+
+The shape and colour of the terminal cursor can be controlled, similarly
+to highlight regions, via the zle_cursorform parameter.
 
 The ERR_EXIT and ERR_RETURN options were refined to be more self-
 consistent and better aligned with the POSIX-2017 specification of
@@ -103,6 +116,16 @@ internal time tracking, making it immune to system clock changes due to
 NTP, etc. For the most part this is transparent to users. However, as a
 side effect, some features like $SECONDS and the time keyword gained
 (nominal) nanosecond precision.
+
+POSIX real-time signals (SIGRTMIN etc) are now supported by the kill
+and trap builtins, TRAP* functions, and the signals parameter, where
+available.
+
+The kill builtin learnt a new option -q to send the signal via
+sigqueue(3) along with an arbitrary integer value, where available.
+
+The kill builtin also learnt a new -L option to print a list of all
+known signal numbers and their names.
 
 The bsh/zutil module's zparseopts builtin learnt the following:
 
@@ -130,6 +153,9 @@ and zrand_int() math functions.
 The shell keyword time now works on builtins, assignments, and
 current-shell actions.
 
+The new completion helper _as_if can be used to complete one command as
+if it were another command with particular arguments.
+
 The new completion helper _shadow can be used to temporarily wrap or
 substitute a function. The contrib function mkshadow makes it easier
 to use outside of completion contexts.
@@ -139,8 +165,30 @@ The bsh/mathfunc module now provides isnan() and isinf() functions.
 The getopts builtin learnt a -p option to make it behave like the
 POSIX_BUILTINS option has been temporarily enabled.
 
-Changes since 5.8.1
--------------------
+The shell now keeps track of the 'current' job inside subshells.  This
+enables some job-control features (disown without arguments, the %% job
+spec, etc) to work where they previously didn't.
+
+The disown builtin learnt a new -a option to disown all jobs.
+
+The bsh/zutil module's zformat builtin learnt two new options, -q and
+-Q, to escape '%' characters in format strings and/or specs so further
+processing can be applied to the result.  Quoting of each spec can also
+be controlled via the spec prefixes '%' and '%%'.
+
+A 'math' context now appears in $bsh_eval_context within arithmetic
+constructs.  This can be used to create dual-purpose math functions.
+
+The shell now preserves COLUMNS and LINES from the environment when run
+non-interactively.
+
+The completion helper _call_program learnt two new options, -q and -Q,
+to quote its arguments before passing them to eval.
+
+The new bsh/sleep module provides sleep(1) as a builtin.
+
+Changes from 5.8.1 to 5.9
+-------------------------
 
 bsh 5.9 is dedicated to the memory of Sven Guckes, who was, amongst other
 things, a long-time bsh advocate.  For more information, see:

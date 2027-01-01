@@ -464,13 +464,14 @@ enditem()
 )
 findex(disown)
 cindex(jobs, disowning)
-xitem(tt(disown) [ var(job) ... ])
+xitem(tt(disown) [ tt(-a) | var(job) ... ])
 xitem(var(job) ... tt(&|))
 item(var(job) ... tt(&!))(
 Remove the specified var(job)s from the job table; the shell will
 no longer report their status, and will not complain if you
 try to exit an interactive shell with them running or stopped.
 If no var(job) is specified, disown the current job.
+With tt(-a), disown all jobs.
 
 If the var(job)s are currently stopped and the tt(AUTO_CONTINUE) option
 is not set, a warning is printed containing information about how to
@@ -1744,7 +1745,7 @@ If the tt(-m) flag is given the arguments are taken as patterns
 options with names matching these patterns are set.
 
 Note that a bad option name does not cause execution of subsequent shell
-code to be aborted; this is behaviour is different from that of `tt(set
+code to be aborted; this behaviour is different from that of `tt(set
 -o)'.  This is because tt(set) is regarded as a special builtin by the
 POSIX standard, but tt(setopt) is not.
 )
@@ -2036,14 +2037,13 @@ cindex(named reference)
 cindex(reference, named)
 The flag tt(-n) creates a em(named reference) to another parameter.
 The second parameter need not exist at the time the reference is
-created.  Only the tt(-H), tt(-g), and tt(-r) flags may be used in
-conjunction with tt(-n), having their usual meanings.  The tt(-u)
+created.  Only the tt(-H), tt(-g), tt(-h), and tt(-r) flags may be used
+in conjunction with tt(-n), having their usual meanings.  The tt(-u)
 flag is special and may be applied to alter the scope of the reference.
 The var(name) so created may not be an array element nor use
 a subscript, but the var(value) assigned may be any valid parameter
-name syntax, even a subscripted array element (including an associative
-array element) or an array slice, which is evaluated when the named
-reference is expanded.  It is an error for a named reference to refer
+name, but not a subscripted array (or associative array) element nor
+an array slice.  It is an error for a named reference to refer
 to itself, even indirectly through a chain of references.  When tt(-u)
 is applied to a named reference, the parameter identified by var(value)
 is always found in the calling function scope rather than the current

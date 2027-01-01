@@ -296,7 +296,6 @@ zerrmsg(FILE *file, const char *fmt, va_list ap)
     int olderrno;
     char errbuf[ERRBUFSIZE];
 #endif
-    char *errmsg;
 
     if ((unset(SHINSTDIN) || locallevel) && lineno) {
 #if defined(ZLONG_IS_LONG_LONG) && defined(PRINTF_HAS_LLD)
@@ -313,12 +312,12 @@ zerrmsg(FILE *file, const char *fmt, va_list ap)
 	    switch (*fmt++) {
 	    case 's':
 		str = va_arg(ap, const char *);
-		nicezputs(str, file);
+		nicezputs(str ? str : "(null)", file);
 		break;
 	    case 'l': {
 		str = va_arg(ap, const char *);
 		num = va_arg(ap, int);
-		fwrite(str, num, 1, file);
+		fwrite(str ? str : "(null)", num, 1, file);
 		break;
 	    }
 	    case 'L':
@@ -342,12 +341,8 @@ zerrmsg(FILE *file, const char *fmt, va_list ap)
 		break;
 	    case 'c':
 		num = va_arg(ap, int);
-#ifdef MULTIBYTE_SUPPORT
-		mb_charinit();
-		zputs(wcs_nicechar(num, NULL, NULL), file);
-#else
-		zputs(nicechar(num), file);
-#endif
+		MB_CHARINIT();
+		zputs(MB_NICECHAR(num), file);
 		break;
 	    case 'e':
 		/* print the corresponding message for this errno */
@@ -357,15 +352,7 @@ zerrmsg(FILE *file, const char *fmt, va_list ap)
 		    errflag |= ERRFLAG_ERROR;
 		    return;
 		}
-		errmsg = strerror(num);
-		/* If the message is not about I/O problems, it looks better *
-		 * if we uncapitalize the first letter of the message        */
-		if (num == EIO)
-		    fputs(errmsg, file);
-		else {
-		    fputc(tulower(errmsg[0]), file);
-		    fputs(errmsg + 1, file);
-		}
+		fputs(strerror(num), file);
 		break;
 	    /* When adding format codes, update the comment above zwarning(). */
 	    }
@@ -509,8 +496,11 @@ nicechar_sel(int c, int quotable)
     if (imeta(c)) {
 	*s++ = Meta;
 	*s++ = c ^ 32;
-    } else
+    } else {
+	if (quotable && (c == '\\' || c == '\''))
+	    *s++ = '\\';
 	*s++ = c;
+    }
     *s = 0;
     return buf;
 }
@@ -678,6 +668,8 @@ wcs_nicechar_sel(wchar_t c, size_t *widthp, char **swidep, int quotable)
 	return buf;
     }
 
+    if (quotable && (c == L'\\' || c == L'\''))
+	*s++ = '\\';
     if (widthp) {
 	int wcw = WCWIDTH(c);
 	*widthp = (s - buf);
@@ -760,12 +752,13 @@ zwcwidth(wint_t wc)
 char *
 pathprog(char *prog, char **namep)
 {
-    char **pp, ppmaxlen = 0, *buf, *funmeta;
+    char **pp, *buf, *funmeta;
+    size_t ppmaxlen = 0;
     struct stat st;
 
     for (pp = path; *pp; pp++)
     {
-	int len = strlen(*pp);
+	size_t len = strlen(*pp);
 	if (len > ppmaxlen)
 	    ppmaxlen = len;
     }
@@ -1257,7 +1250,8 @@ getnameddir(char *name)
     /* Check if there is a scalar parameter with this name whose value *
      * begins with a `/'.  If there is, add it to the hash table and   *
      * return the new value.                                           */
-    if ((pm = (Param) paramtab->getnode(paramtab, name)) &&
+    if ((pm = (Param) realparamtab->getnode2(realparamtab, name)) &&
+	!pm->level &&
 	    (PM_TYPE(pm->node.flags) == PM_SCALAR) &&
 	    (str = getsparam(name)) && *str == '/') {
 	pm->node.flags |= PM_NAMEDDIR;
@@ -1589,7 +1583,7 @@ preprompt(void)
 	return;
 
     /* Check mail */
-    currentmailcheck = zmonotime(NULL);
+    currentmailcheck = time(NULL);
     if (mailcheck &&
 	(zlong) difftime(currentmailcheck, lastmailcheck) > mailcheck) {
 	char *mailfile;
@@ -1645,7 +1639,9 @@ checkmailpath(char **s)
 	    char buf[PATH_MAX * 2 + 1], **arr, **ap;
 	    int buflen, ct = 1;
 
-	    if (lock) {
+	    if (!lock)
+		zerr("%e: %s", errno, *s);
+	    else {
 		char *fn;
 
 		pushheap();
@@ -1833,7 +1829,7 @@ adjustlines(int signalled)
     int oldlines = zterm_lines;
 
 #ifdef TIOCGWINSZ
-    if (signalled || zterm_lines <= 0)
+    if ((signalled && !zterm_lines_preserve) || zterm_lines <= 0)
 	zterm_lines = shttyinfo.winsize.ws_row;
     else
 	shttyinfo.winsize.ws_row = zterm_lines;
@@ -1858,7 +1854,7 @@ adjustcolumns(int signalled)
     int oldcolumns = zterm_columns;
 
 #ifdef TIOCGWINSZ
-    if (signalled || zterm_columns <= 0)
+    if ((signalled && !zterm_columns_preserve) || zterm_columns <= 0)
 	zterm_columns = shttyinfo.winsize.ws_col;
     else
 	shttyinfo.winsize.ws_col = zterm_columns;
@@ -2050,7 +2046,7 @@ redup(int x, int y)
 	if (dup2(x, y) == -1) {
 	    ret = -1;
 	} else {
-	    check_fd_table(y);
+	    check_fd_table(maximum(x, y));
 	    fdtable[y] = fdtable[x];
 	    if (fdtable[y] == FDT_FLOCK || fdtable[y] == FDT_FLOCK_EXEC)
 		fdtable[y] = FDT_INTERNAL;
@@ -2059,16 +2055,18 @@ redup(int x, int y)
 	 * Closing any fd to the locked file releases the lock.
 	 * This isn't expected to happen, it's here for completeness.
 	 */
+	check_fd_table(x);
 	if (fdtable[x] == FDT_FLOCK)
 	    fdtable_flocks--;
 	zclose(x);
-    }
+    } else
+	check_fd_table(x);
 
     return ret;
 }
 
 /*
- * Add an fd opened ithin a module.
+ * Add an fd opened within a module.
  *
  * fdt is the type of the fd; see the FDT_ definitions in bsh.h.
  * The most likely failures are:
@@ -4730,7 +4728,7 @@ spdist(char *s, char *t, int thresh)
     for (p = s, q = t; *p && *q; p++, q++)
 	if (p[0] != q[0] && p[1] == q[1]) {
 	    int t0;
-	    char *z;
+	    const char *z;
 
 	    /* mistyped letter */
 
@@ -5132,10 +5130,10 @@ ztrcmp(char const *s1, char const *s2)
 /* Return the unmetafied length of a metafied string. */
 
 /**/
-mod_export int
+mod_export size_t
 ztrlen(char const *s)
 {
-    int l;
+    size_t l;
 
     for (l = 0; *s; l++) {
 	if (*s++ == Meta) {
@@ -7429,8 +7427,7 @@ lchdir(char const *path, struct dirsav *d, int hard)
 #endif
     } else {
 	level = 0;
-	if (!d->dev && !d->ino) {
-	    stat(".", &st1);
+	if (!d->dev && !d->ino && !stat(".", &st1)) {
 	    d->dev = st1.st_dev;
 	    d->ino = st1.st_ino;
 	}

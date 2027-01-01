@@ -231,6 +231,7 @@ static struct histsave {
     HashTable histtab;
     Histent hist_ring;
     zlong curhist;
+    zlong histline;
     zlong histlinect;
     zlong histsiz;
     zlong savehistsiz;
@@ -410,7 +411,7 @@ iaddtoline(int c)
 	    excs = zlemetacs;
     }
     exlast = inbufct;
-    zleentry(ZLE_CMD_ADD_TO_LINE, itok(c) ? ztokens[c - Pound] : c);
+    zleentry(ZLE_CMD_ADD_TO_LINE, c);
 }
 
 
@@ -946,7 +947,7 @@ histsubchar(int c)
 		break;
 	    default:
 		herrflush();
-		zerr("illegal modifier: %c", c);
+		zerr("invalid modifier: %c", c);
 		return -1;
 	    }
 	} else {
@@ -2195,87 +2196,147 @@ remlpaths(char **junkptr, int count)
 char *
 casemodify(char *str, int how)
 {
-    char *str2 = zhalloc(2 * strlen(str) + 1);
-    char *ptr2 = str2;
+    size_t inlen = ztrlen(str), str2_size, n = 0, limit = 2 * inlen;
+    char *str2;
     int nextupper = 1;
+#ifdef MULTIBYTE_SUPPORT
+    /* room for one output character in the worst case, including metafying */
+    const size_t maxsize = isset(MULTIBYTE) ? 2 * MB_CUR_MAX : 0;
+#else
+    const size_t maxsize = 0;
+#endif
+
+    if (inlen > (SIZE_MAX - 1 - maxsize) / 2) {
+	zerr("fatal error: out of memory");
+	exit(1);
+    }
+    /* (these notes apply mostly to the multibyte path)
+     * We start out with a budget of 2 output bytes per unmetafied input byte,
+     * in case the output byte needs to be metafied. In some cases the changed
+     * character can be a different length than the original character, and in
+     * the worst case we will run out of space. This is handled by noticing this
+     * case and switching to a counting mode where output is written in a scratch
+     * buffer (tmp below). After finishing counting, the real size is allocated
+     * and processing is resumed from the point where we noticed we ran out of
+     * space. */
+    str2_size = limit + 1 + maxsize;
+    str2 = zhalloc(str2_size);
 
 #ifdef MULTIBYTE_SUPPORT
     if (isset(MULTIBYTE)) {
 	VARARR(char, mbstr, MB_CUR_MAX);
+	VARARR(char, tmp, maxsize); /* scratch space for counting mode */
 	mbstate_t ps;
+	int counting = 0;
+
+	/* hold state for resuming after we finish counting */
+	mbstate_t rps;
+	char *rstr = NULL;
+	int rnext = 0;
+	size_t rn = 0;
 
 	mb_charinit();
 	memset(&ps, 0, sizeof(ps));
-	while (*str) {
-	    wint_t wc;
-	    int len = mb_metacharlenconv(str, &wc), mod = 0, len2;
-	    /*
-	     * wc is set to WEOF if the start of str couldn't be
-	     * converted.  Presumably WEOF doesn't match iswlower(), but
-	     * better be safe.
-	     */
-	    if (wc == WEOF) {
-		while (len--)
-		    *ptr2++ = *str++;
-		/* not alphanumeric */
-		nextupper = 1;
-		continue;
-	    }
-	    switch (how) {
-	    case CASMOD_LOWER:
-		if (iswupper(wc)) {
-		    wc = towlower(wc);
-		    mod = 1;
-		}
-		break;
+	for (;;) {
+	    while (*str) {
+		wint_t wc;
+		size_t srclen = (size_t)mb_metacharlenconv(str, &wc);
+		size_t outlen = srclen, modlen, i;
+		int mod = 0, reencoded = 0;
+		char *out;
 
-	    case CASMOD_UPPER:
-		if (iswlower(wc)) {
-		    wc = towupper(wc);
-		    mod = 1;
+		/* save state for next loop where we'll know how much to allocate */
+		if (n > limit) {
+		    rstr = str; rnext = nextupper; rps = ps; rn = n;
+		    counting = 1;
+		    /* this ensures this condition isn't true again in the second
+		     * loop that resumes and finishes writing the output */
+		    limit = SIZE_MAX;
 		}
-		break;
+		out = counting ? tmp : str2 + n;
 
-	    case CASMOD_CAPS:
-	    default:		/* shuts up compiler */
-		if (IS_COMBINING(wc))
-			break;
-		if (!iswalnum(wc))
+		if (wc == WEOF) {
 		    nextupper = 1;
-		else if (nextupper) {
-		    if (iswlower(wc)) {
-			wc = towupper(wc);
-			mod = 1;
-		    }
-		    nextupper = 0;
-		} else if (iswupper(wc)) {
-		    wc = towlower(wc);
-		    mod = 1;
-		}
-		break;
-	    }
-	    if (mod && (len2 = wcrtomb(mbstr, wc, &ps)) > 0) {
-		char *mbptr;
+		} else {
+		    switch (how) {
+			case CASMOD_LOWER:
+			    if (iswupper(wc)) {
+				wc = towlower(wc);
+				mod = 1;
+			    }
+			    break;
 
-		for (mbptr = mbstr; mbptr < mbstr + len2; mbptr++) {
-		    if (imeta((unsigned char) *mbptr)) {
-			*ptr2++ = Meta;
-			*ptr2++ = *mbptr ^ 32;
-		    } else
-			*ptr2++ = *mbptr;
+			case CASMOD_UPPER:
+			    if (iswlower(wc)) {
+				wc = towupper(wc);
+				mod = 1;
+			    }
+			    break;
+
+			case CASMOD_CAPS:
+			default:		/* shuts up compiler */
+			    if (IS_COMBINING(wc))
+				break;
+			    if (!iswalnum(wc))
+				nextupper = 1;
+			    else if (nextupper) {
+				if (iswlower(wc)) {
+				    wc = towupper(wc);
+				    mod = 1;
+				}
+				nextupper = 0;
+			    } else if (iswupper(wc)) {
+				wc = towlower(wc);
+				mod = 1;
+			    }
+			    break;
+		    }
+		    if (mod && (modlen = wcrtomb(mbstr, wc, &ps)) &&
+			modlen != MB_INVALID) {
+			outlen = 0;
+			for (i = 0; i < modlen; i++) {
+			    if (imeta((unsigned char) mbstr[i])) {
+				out[outlen++] = Meta;
+				out[outlen++] = mbstr[i] ^ 32;
+			    } else
+				out[outlen++] = mbstr[i];
+			}
+			reencoded = 1;
+		    }
 		}
-		str += len;
-	    } else {
-		while (len--)
-		    *ptr2++ = *str++;
+		if (counting) {
+		    if (outlen >= SIZE_MAX - n) {
+			zerr("fatal error: out of memory");
+			exit(1);
+		    }
+		} else if (!reencoded) {
+		    /* srclen and outlen are the same if character unchanged */
+		    for (i = 0; i < srclen; i++)
+			out[i] = str[i];
+		}
+		n += outlen;
+		str += srclen;
 	    }
+	    /* we finished actually writing all the output, done */
+	    if (!counting)
+		break;
+
+	    if (n + 1 > str2_size) {
+		str2 = hrealloc(str2, str2_size, n + 1);
+		str2_size = n + 1;
+	    }
+	    /* restore the saved state if we ended up in the counting mode */
+	    str = rstr; nextupper = rnext; ps = rps; n = rn;
+	    counting = 0;
 	}
+	str2[n] = '\0';
     }
     else
 #endif
+    {
+	char *ptr2 = str2;
 	while (*str) {
 	    int c;
-	    int mod = 0;
 	    if (*str == Meta) {
 		c = (unsigned char) (str[1] ^ 32);
 		str += 2;
@@ -2283,42 +2344,36 @@ casemodify(char *str, int how)
 		c = (unsigned char) *str++;
 	    switch (how) {
 	    case CASMOD_LOWER:
-		if (isupper(c)) {
+		if (isupper(c))
 		    c = tolower(c);
-		    mod = 1;
-		}
 		break;
 
 	    case CASMOD_UPPER:
-		if (islower(c)) {
+		if (islower(c))
 		    c = toupper(c);
-		    mod = 1;
-		}
 		break;
 
 	    case CASMOD_CAPS:
 	    default:		/* shuts up compiler */
-		if (!ialnum(c))
+		if (!ialnum(c)) {
 		    nextupper = 1;
-		else if (nextupper) {
-		    if (islower(c)) {
+		} else if (nextupper) {
+		    if (islower(c))
 			c = toupper(c);
-			mod = 1;
-		    }
 		    nextupper = 0;
 		} else if (isupper(c)) {
 		    c = tolower(c);
-		    mod = 1;
 		}
 		break;
 	    }
-	    if (mod && imeta(c)) {
+	    if (imeta(c)) {
 		*ptr2++ = Meta;
 		*ptr2++ = c ^ 32;
 	    } else
 		*ptr2++ = c;
 	}
-    *ptr2 = '\0';
+	*ptr2 = '\0';
+    }
     return str2;
 }
 
@@ -2682,7 +2737,7 @@ readhistfile(char *fn, int err, int readflags)
     short *words;
     struct stat sb;
     int nwordpos, nwords, bufsiz;
-    int searching, newflags, l, ret, uselex, readbytes;
+    int searching, newflags, l, ret, uselex = 0, remeta = 0, readbytes;
 
     if (!fn && !(fn = getsparam("HISTFILE")))
 	return;
@@ -2734,13 +2789,20 @@ readhistfile(char *fn, int err, int readflags)
 	    newflags |= HIST_MAKEUNIQUE;
 	while (fpos += readbytes, readbytes = 0, (l = readhistline(0, &buf, &bufsiz, in, &readbytes))) {
 	    char *pt;
-	    int remeta = 0;
 
 	    if (l < 0) {
 		zerr("corrupt history file %s", fn);
 		break;
 	    }
 
+	    /*
+	     * Do this after deciding that we aren't breaking out of the loop
+	     * since after the loop, we use start (== pt) one last time before
+	     * the popheap() call, so we better not have freeheap()d the pointer.
+	     */
+	    if (uselex || remeta)
+		freeheap();
+	    remeta = 0;
 	    /*
 	     * Handle the special case that we're reading from an
 	     * old shell with fewer meta characters, so we need to
@@ -2761,8 +2823,9 @@ readhistfile(char *fn, int err, int readflags)
 		}
 	    }
 	    if (remeta) {
-		unmetafy(buf, &remeta);
-		pt = metafy(buf, remeta, META_USEHEAP);
+		int len;
+		unmetafy(buf, &len);
+		pt = metafy(buf, len, META_USEHEAP);
 	    } else {
 		pt = buf;
 	    }
@@ -2838,12 +2901,6 @@ readhistfile(char *fn, int err, int readflags)
 		freehistnode(&he->node);
 		curhist--;
 	    }
-	    /*
-	     * Do this last out of paranoia in case use of
-	     * heap is disguised...
-	     */
-	    if (uselex || remeta)
-		freeheap();
 	    if (errflag & ERRFLAG_INT)
 		break;
 	}
@@ -3146,7 +3203,8 @@ static int lockhistct;
 static int
 checklocktime(char *lockfile, long *sleep_usp, time_t then)
 {
-    time_t now = zmonotime(NULL);
+    /* "then" is the lock file's mtime, so compare with wall-clock time. */
+    time_t now = time(NULL);
 
     if (now + 10 < then) {
 	/* File is more than 10 seconds in the future? */
@@ -3162,9 +3220,9 @@ checklocktime(char *lockfile, long *sleep_usp, time_t then)
 	DPUTS(now < then, "time flowing backwards through history");
 	/*
 	 * Randomise to minimise clashes with shells exiting at the same
-	 * time.
+	 * time.  zsleep_random() takes a monotonic deadline.
 	 */
-	(void)zsleep_random(*sleep_usp, then + 10);
+	(void)zsleep_random(*sleep_usp, zmonotime(NULL) + (then + 10 - now));
 	*sleep_usp <<= 1;
     } else
 	unlink(lockfile);
@@ -3873,6 +3931,10 @@ pushhiststack(char *hf, zlong hs, zlong shs, int level)
     h->histsiz = histsiz;
     h->savehistsiz = savehistsiz;
     h->locallevel = level;
+    if (zleactive)
+	zleentry(ZLE_CMD_GET_HIST_LINE, &h->histline);
+    else
+	h->histline = 0;
 
     memset(&lasthist, 0, sizeof lasthist);
     if (hf) {
@@ -3925,7 +3987,7 @@ pophiststack(void)
     hist_ring = h->hist_ring;
     curhist = h->curhist;
     if (zleactive)
-	zleentry(ZLE_CMD_SET_HIST_LINE, curhist);
+	zleentry(ZLE_CMD_SET_HIST_LINE, h->histline);
     histlinect = h->histlinect;
     histsiz = h->histsiz;
     savehistsiz = h->savehistsiz;

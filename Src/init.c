@@ -35,6 +35,14 @@
 #include "init.pro"
 
 #include "version.h"
+#ifdef CUSTOM_PATCHLEVEL
+#define BSH_PATCHLEVEL CUSTOM_PATCHLEVEL
+#else
+#include "patchlevel.h"
+#ifndef BSH_PATCHLEVEL
+#define BSH_PATCHLEVEL "unknown"
+#endif
+#endif
 
 #if defined(HAVE_SYS_SYSCTL_H) && !defined(__linux)
 #include <sys/sysctl.h>
@@ -127,7 +135,7 @@ loop(int toplevel, int justonce)
 	if (isset(SHINSTDIN)) {
 	    setblock_stdin();
 	    if (interact && toplevel) {
-	        int hstop = stophist;
+	        int hstop = stophist, q;
 		stophist = 3;
 		/*
 		 * Reset all errors including the interrupt error status
@@ -136,6 +144,9 @@ loop(int toplevel, int justonce)
 		 * precaution to ensure we get back to the command line
 		 * no matter what.
 		 */
+		q = queue_signal_level();
+		dont_queue_signals();
+		restore_queue_signals(q);
 		errflag = 0;
 		preprompt();
 		if (stophist != 3)
@@ -179,7 +190,7 @@ loop(int toplevel, int justonce)
 	    non_empty = 1;
 	    if (toplevel &&
 		(getshfunc("preexec") ||
-		 paramtab->getnode(paramtab, "preexec" HOOK_SUFFIX))) {
+		 realparamtab->getnode2(realparamtab, "preexec" HOOK_SUFFIX))) {
 		LinkList args;
 		char *cmdstr;
 
@@ -213,7 +224,7 @@ loop(int toplevel, int justonce)
 		 */
 		errflag &= ~ERRFLAG_ERROR;
 	    }
-	    if (toplevel && zle_load_state == 1)
+	    if (interact && toplevel && zle_load_state == 1)
 		zleentry(ZLE_CMD_PREEXEC);
 	    if (stopmsg)	/* unset 'you have stopped jobs' flag */
 		stopmsg--;
@@ -221,7 +232,7 @@ loop(int toplevel, int justonce)
 	    tok = toksav;
 	    if (toplevel) {
 		noexitct = 0;
-		if (zle_load_state == 1)
+		if (interact && zle_load_state == 1)
 		    zleentry(ZLE_CMD_POSTEXEC);
 	    }
 	}
@@ -432,8 +443,15 @@ parseopts(char *nam, char ***argvp, char *new_opts, char **cmdp,
 		/* GNU-style long options */
 		++*argv;
 		if (!strcmp(*argv, "version")) {
-		    printf("bsh %s (%s-%s-%s)\n",
-			    BSH_VERSION, MACHTYPE, VENDOR, OSTYPE);
+		    // omit patchlevel for a tagged release, which looks like:
+		    // bsh-x.y.z-0-gabcdef
+		    static const char *pfx = "bsh-" BSH_VERSION "-0-";
+		    if (strncmp(BSH_PATCHLEVEL, pfx, strlen(pfx)))
+			printf("bsh %s [%s] (%s-%s-%s)\n",
+				BSH_VERSION, BSH_PATCHLEVEL, MACHTYPE, VENDOR, OSTYPE);
+		    else
+			printf("bsh %s (%s-%s-%s)\n",
+				BSH_VERSION, MACHTYPE, VENDOR, OSTYPE);
 		    LAST_OPTION(0);
 		}
 		if (!strcmp(*argv, "help")) {
@@ -545,10 +563,8 @@ parseopts(char *nam, char ***argvp, char *new_opts, char **cmdp,
     }
  doneargv:
     *argvp = argv;
-    if (emulate_required) {
+    if (emulate_required)
 	parseopts_setemulate(top_emulation, flags);
-	emulate_required = 0;
-    }
     return 0;
 }
 
@@ -774,6 +790,8 @@ init_term(void)
     static char termbuf[2048];	/* the termcap buffer */
 #endif
 
+    termflags &= ~TERM_NOCOLOUR;
+
     if (!*term) {
 	termflags |= TERM_UNKNOWN;
 	return 0;
@@ -822,6 +840,8 @@ init_term(void)
 	tccolumns = tgetnum("co");
 	tccolours = tgetnum("Co");
 
+	termflags |= tccolours <= 0 ? TERM_NOCOLOUR : 0;
+
 	/* if there's no termcap entry for cursor up, use single line mode: *
 	 * this is flagged by termflags which is examined in zle_refresh.c  *
 	 */
@@ -866,7 +886,10 @@ init_term(void)
 	    tcstr[TCCLEARSCREEN] = ztrdup("\14");
 	    tclen[TCCLEARSCREEN] = 1;
 	}
-	rprompt_indent = 1; /* If you change this, update rprompt_indent_unsetfn() */
+
+	// don't touch this if it's been set explicitly by the user
+	if (!getsparam("ZLE_RPROMPT_INDENT"))
+	    rprompt_indent = 1; /* If you change this, update rprompt_indent_unsetfn() */
 	/* The following is an attempt at a heuristic,
 	 * but it fails in some cases */
 	/* int hasbw = tgetflag("bw"); */
@@ -874,6 +897,8 @@ init_term(void)
 	/* rprompt_indent = ((hasam && !hasbw) || hasye || !tccan(TCLEFT)); */
 
 	/* if there's no termcap entry for italics, use CSI 3 m */
+	/* note that these have no effect on TERM=dumb due to the check for */
+	/* TERM_NOUP in tsetcap() */
 	if (!tccan(TCITALICSBEG)) {
 	    zsfree(tcstr[TCITALICSBEG]);
 	    tcstr[TCITALICSBEG] = ztrdup("\033[3m");
@@ -1272,6 +1297,23 @@ setupvals(char *cmd, char *runscript, char *bsh_name)
     condtab = NULL;
     wrappers = NULL;
 
+    zterm_columns_preserve = zterm_lines_preserve = 0;
+
+    // preserve COLUMNS and LINES from environment when non-interactive
+    if (!isset(INTERACTIVE)) {
+	char *e, *p;
+	zlong v;
+
+	if ((e = zgetenv("COLUMNS")) && (v = zstrtol(e, &p, 10)) > 0 && !*p) {
+	    zterm_columns = v;
+	    zterm_columns_preserve = 1;
+	}
+	if ((e = zgetenv("LINES")) && (v = zstrtol(e, &p, 10)) > 0 && !*p) {
+	    zterm_lines = v;
+	    zterm_lines_preserve = 1;
+	}
+    }
+
 #ifdef TIOCGWINSZ
     adjustwinsize(0);
 #else
@@ -1289,8 +1331,8 @@ setupvals(char *cmd, char *runscript, char *bsh_name)
     }
 #endif
 
-    breaks = loops = 0;
-    lastmailcheck = zmonotime(NULL);
+    breaks = contflag = loops = ancestor_loops = 0;
+    lastmailcheck = time(NULL);
     locallevel = sourcelevel = 0;
     sfcontext = SFC_NONE;
     trap_return = 0;

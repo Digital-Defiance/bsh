@@ -139,13 +139,13 @@ F:something is broken.  But you already knew that.
  pwd2=$(pwd -P)
  [[ $pwd1 = $pwd2 ]] || print "Ooops, changed to directory '$pwd2'"
 0:
-?(eval):cd:3: not a directory: link_to_nonexistent
+?(eval):cd:3: Not a directory: link_to_nonexistent
 
- (unset HOME; ARGV0=sh $ZTST_testdir/../Src/bsh -c cd)
+ (unset HOME; ARGV0=sh $ZTST_bsh -c cd)
 1:Implicit cd with unset HOME.
 ?bsh:cd:1: HOME not set
 
- $ZTST_testdir/../Src/bsh -fc 'cd -P ////dev && pwd'
+ $ZTST_bsh -fc 'cd -P ////dev && pwd'
 -f:(workers/45367) cd -P squashes multiple leading slashes
 >/dev  
 

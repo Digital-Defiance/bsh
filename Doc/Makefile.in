@@ -39,9 +39,9 @@ LN_S            = @LN_S@
 @DEFS_MK@
 
 MAKEINFO = makeinfo
-TEXI2DVI = @TEXI2DVI@
+TEXI2DVI = @TEXI2DVI@ --tidy
 DVIPS = dvips
-TEXI2PDF  = @TEXI2PDF@
+TEXI2PDF  = @TEXI2PDF@ --tidy
 TEXI2HTML = @TEXI2HTML@
 SET_TEXI2ANY_VAR = @SET_TEXI2ANY_VAR@
 PAPERSIZE = @PAPERSIZE@
@@ -68,7 +68,8 @@ Bsh/mod_hlgroup.yo Bsh/mod_langinfo.yo \
 Bsh/mod_ksh93.yo Bsh/mod_mapfile.yo Bsh/mod_mathfunc.yo \
 Bsh/mod_nearcolor.yo Bsh/mod_newuser.yo \
 Bsh/mod_parameter.yo Bsh/mod_pcre.yo Bsh/mod_private.yo \
-Bsh/mod_regex.yo Bsh/mod_random.yo Bsh/mod_sched.yo Bsh/mod_socket.yo \
+Bsh/mod_regex.yo Bsh/mod_random.yo Bsh/mod_sched.yo \
+Bsh/mod_sleep.yo Bsh/mod_socket.yo \
 Bsh/mod_stat.yo  Bsh/mod_system.yo Bsh/mod_tcp.yo \
 Bsh/mod_termcap.yo Bsh/mod_terminfo.yo \
 Bsh/mod_watch.yo \
@@ -416,6 +417,7 @@ clean-here:
 	rm -f *.html *.info* *.dvi *.ps *.pdf
 	rm -f *.aux *.cp *.cps *.fn *.fns *.ky *.kys *.log *.idx
 	rm -f *.pg *.pgs *.toc *.tp *.tps *.vr *.vrs
+	rm -rf *.t2d
 	rm -rf infodir
 	rm -f texi2html.conf
 .PHONY: clean-here

@@ -357,7 +357,7 @@ bin_sysopen(char *nam, char **args, Options ops, UNUSED(int func))
 	    for (o = sizeof(openopts)/sizeof(*openopts) - 1; o >= 0 &&
 		strcasecmp(openopts[o].name, opt); o--) {}
 	    if (o < 0) {
-		zwarnnam(nam, "unsupported option: %s\n", opt);
+		zwarnnam(nam, "unsupported option: %s", opt);
 		return 1;
 	    }
 #if defined(FD_CLOEXEC) && !defined(O_CLOEXEC)
@@ -556,7 +556,7 @@ bin_zsystem_flock(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
 #endif
 
     while (*args && **args == '-') {
-	int opt;
+	convchar_t opt;
 	char *optptr = *args + 1, *optarg;
 	args++;
 	if (!*optptr || !strcmp(optptr, "-"))
@@ -639,7 +639,7 @@ bin_zsystem_flock(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
 		}
 		timeout_param.u.d = ceil(timeout_param.u.d * 1e6);
 		if (timeout_param.u.d < 1
-		    || timeout_param.u.d > 0.999 * LONG_MAX) {
+		    || timeout_param.u.d > -(0.999 * LONG_MIN)) {
 		    zwarnnam(nam, "flock: invalid interval value: '%s'",
 			     optarg);
 		    return 1;
@@ -653,7 +653,8 @@ bin_zsystem_flock(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
 		break;
 
 	    default:
-		zwarnnam(nam, "flock: unknown option: %c", *optptr);
+		opt = unmeta_one(optptr, NULL);
+		zwarnnam(nam, "flock: bad option: %c", opt);
 		return 1;
 	    }
 	    optptr++;
@@ -686,7 +687,8 @@ bin_zsystem_flock(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
     else
 	flags = O_RDWR | O_NOCTTY;
     if ((flock_fd = open(unmeta(args[0]), flags)) < 0) {
-	zwarnnam(nam, "failed to open %s for writing: %e", args[0], errno);
+	zwarnnam(nam, "failed to open %s for %sing: %e", args[0],
+		 readlock ? "read" : "writ", errno);
 	return 1;
     }
     flock_fd = movefd(flock_fd);

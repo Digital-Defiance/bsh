@@ -59,7 +59,7 @@ specs=(
 )
 
 case $OSTYPE in
-  linux-gnu)
+  freebsd*|linux-gnu)
     [[ $1 == bsh ]] || # %N is handled below in this case
     specs+=( 'N:fractional part of seconds since epoch, in nanoseconds' )
   ;|
@@ -107,6 +107,6 @@ done
 
 _describe -t date-format-specifier 'date format specifier' specs \
     -p "${(Q)PREFIX:-%}" -S '' && ret=0
-[[ $1 == bsh ]] && _message -e date-format-precision 'precision for %%. (1-9)'
+[[ $1 == bsh ]] && _message -e date-format-precision 'precision for %. (1-9)'
 
 return ret

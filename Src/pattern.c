@@ -1265,7 +1265,7 @@ patcomppiece(int *flagp, int paren)
     int hash, count;
     union upat up;
     char *nptr, *str0, *ptr, *patprev;
-    zrange_t from = 0, to;
+    zrange_t from = 0, to, range[2];
     char *charstart;
 
     flags = 0;
@@ -1369,6 +1369,11 @@ patcomppiece(int *flagp, int paren)
 	    }
 	}
 	slen = (patparse - str0) - nmeta;
+#ifdef MULTIBYTE_SUPPORT
+	if ((patglobflags & GF_MULTIBYTE) && slen > 1)
+	    /* for multibyte single characters, treat x# as (x)# */
+	    flags &= ~P_SIMPLE;
+#endif
 	/* First add length, which is a long */
 	patadd((char *)&slen, 0, sizeof(long), 0);
 	/*
@@ -1550,9 +1555,15 @@ patcomppiece(int *flagp, int paren)
 	    patparse++;
 	    switch(len) {
 	    case 3:
+		/*
+		 * Add both limits at once: patadd() pads what it adds to
+		 * a multiple of sizeof(union upat), but patmatch() expects
+		 * the upper limit right after the lower one.
+		 */
+		range[0] = from;
+		range[1] = to;
 		starter = patnode(P_NUMRNG);
-		patadd((char *)&from, 0, sizeof(from), 0);
-		patadd((char *)&to, 0, sizeof(to), 0);
+		patadd((char *)range, 0, sizeof(range), 0);
 		break;
 	    case 2:
 		starter = patnode(P_NUMTO);
@@ -3348,10 +3359,14 @@ patmatch(Upat prog)
 			    return 0;
 			/* Yes, just position appropriately and test. */
 			patinput += ptlen - P_LS_LEN(next);
-			/*
-			 * Here we will need to be careful that patinput is not
-			 * in the middle of a multibyte character.
-			 */
+#ifdef MULTIBYTE_SUPPORT
+			/* Make sure we aren't in the middle of
+			 * a multibyte character */
+			if ((patglobflags & GF_MULTIBYTE) &&
+			    ptlen < P_LS_LEN(next) &&
+			    !charstart[patinput - start])
+			    return 0;
+#endif
 			/* Continue loop with P_EXACTLY test. */
 			break;
 		    }

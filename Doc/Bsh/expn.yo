@@ -184,8 +184,11 @@ cindex(word designators, history)
 A word designator indicates which word or words of a given command line are
 to be included in a history reference.  A `tt(:)' usually
 separates the event specification from the word designator.
-It may be omitted only if the word designator begins with a
-`tt(^)', `tt($)', `tt(*)', `tt(-)' or `tt(%)'.
+It may be omitted if the word designator begins with a `tt(^)', `tt($)',
+`tt(*)', `tt(-)' or `tt(%)'.  A numeric word designator may also omit the colon
+after `tt(!!)', `tt(!#)', or a `tt(!?)var(str)tt(?)' event designator, for
+example `tt(!!3)', `tt(!#3)' or `tt(!?)var(str)tt(?3)'.  Note that `tt(!3)'
+refers to event 3 rather than word 3 of the previous event.
 Word designators include:
 
 startsitem()
@@ -663,7 +666,7 @@ item(tt(${)var(name)tt(::=)var(word)tt(}))(
 In the first form, if var(name) is unset then set it to var(word); in the
 second form, if var(name) is unset or null then set it to var(word); and
 in the third form, unconditionally set var(name) to var(word).  In all
-forms, the value of the parameter is then substituted.
+forms, the value of var(name) is then substituted.
 )
 xitem(tt(${)var(name)tt(?)var(word)tt(}))
 item(tt(${)var(name)tt(:?)var(word)tt(}))(
@@ -976,8 +979,7 @@ following flags are supported:
 startitem()
 item(tt(!))(
 When the parameter being expanded is a named reference, the reference
-itself is examined and thus is em(not) resolved to its referent.  In
-ksh emulation, the parens around this flag are optional.
+itself is examined and thus is em(not) resolved to its referent.
 )
 item(tt(#))(
 Evaluate the resulting words as numeric expressions and interpret
@@ -1615,26 +1617,15 @@ Note, however, that named references to em(special) parameters acquire
 the behavior of the special parameter, regardless of the scope where
 the reference is declared.
 
-In the event that the local var(pname) goes out of scope (its declaring
-function returns) before the reference var(rname) goes out of scope,
+In the event that the local var(rname) goes out of scope (its declaring
+function returns) before the reference var(pname) goes out of scope,
 the reference may change to another parameter having the same name as
-var(pname), or assignments may fail as described above.  Keep the
-declaration of var(rname) as close as possible to its initialization
-to var(pname) to avoid confusion.
+var(rname), or assignments may fail as described above.  Keep the
+initialization of var(pname) as close as possible to the declaration of
+var(rname) to avoid confusion.
 
-When var(rname) includes an array subscript, the subscript expression
-is interpreted at the time tt(${)var(pname)tt(}) is expanded.  Any
-form of subscript is allowed, including those that select individual
-elements, substrings of scalar strings, or multiple elements as with
-array slices or the `tt((i))', `tt((I))', `tt((r))', `tt((R))' and
-`tt((w))' subscript flags.  However, the subscript is evaluated with
-the tt(NO_EXEC) option in effect, so command substitution and other
-similar constructs produce no output, although are not syntactically
-excluded.
-
-When var(rname) is an array (but not an array element or slice), the
-named reference may also be used in substitutions requiring an
-var(arrayname), so these are equivalent:
+When var(rname) is an array, the named reference may also be used in
+substitutions requiring an var(arrayname), so these are equivalent:
 ifzman()
 example(tt(${)var(name)tt(:|)var(rname)tt(})
 tt(${)var(name)tt(:|)var(pname)tt(}))
@@ -1699,7 +1690,7 @@ are not the same as the flags used within parameter substitutions.
 At the outermost level of substitution, the `tt((P))' flag (rule tt(4.))
 ignores these transformations and uses the unmodified value of the
 parameter as the name to be replaced.  This is usually the desired
-behavior because padding may make the value syntactically illegal as a
+behavior because padding may make the value syntactically invalid as a
 parameter name, but if capitalization changes are desired, use the
 tt(${${(P)foo}}) form (rule tt(25.)).
 )
@@ -1910,28 +1901,48 @@ substitution is not enclosed in double quotes, the output is broken
 into words using the tt(IFS) parameter.
 vindex(IFS, use of)
 
-The substitution `tt($LPAR()cat) var(foo)tt(RPAR())' may be replaced
-by the faster `tt($LPAR()<)var(foo)tt(RPAR())'.  In this case var(foo)
+As a special case, the construct `tt($LPAR()<)var(foo)tt(RPAR())' is optimized:
+the shell reads the file var(foo) directly, without forking a subshell
+and running an external command.
+Thus, this construct has the same effect as `tt($LPAR()cat) var(foo)tt(RPAR())'
+but is faster.
+In this construct, var(foo)
 undergoes single word shell expansions (em(parameter expansion),
 em(command substitution) and em(arithmetic expansion)), but not
-filename generation.  No subshell is created.
+filename generation.
+Note that tt(READNULLCMD) is ignored.
 
 If the option tt(GLOB_SUBST) is set, the result of any unquoted command
 substitution, including the special form just mentioned, is eligible for
 filename generation.
 
-A command with a leading pipe character, enclosed in braces prefixed by
-a dollar sign, as in `tt(${|)...tt(})', is executed in the current shell
+A command enclosed in braces prefixed by a dollar sign, with a pipe character
+following the opening brace with no intervening whitespace, as in
+`tt(${|)...tt(})', is executed in the current shell
 context, rather than in a subshell, and is replaced by the value of the
-parameter tt(REPLY) at the end of the command.  There em(must not) be
-any whitespace between the opening brace and the pipe character.  Any
+parameter tt(REPLY) at the end of the command.
+The value is subject to filename generation in the same way as `tt($LPAR())...tt(RPAR())'.
+Unlike `tt($LPAR())...tt(RPAR())', however, trailing newlines are em(not) deleted,
+and the value is em(not) split on tt(IFS) by default
+(= when the tt(SH_WORD_SPLIT) option has not been set).
+Any
 prior value of tt($REPLY) is saved and restored around this substitution,
 in the manner of a function local parameter.  Other parameters declared
 within the substitution also behave as locals, as if in a function,
-unless `tt(typeset -g)' is used.  Trailing newlines are em(not) deleted
-from the final replacement in this case, and it is subject to filename
-generation in the same way as `tt($LPAR())...tt(RPAR())' but is em(not)
-split on tt(IFS) unless the tt(SH_WORD_SPLIT) option is set.
+unless `tt(typeset -g)' is used.
+
+Intuitively, `var(foo) tt(${|)var(command)tt(}) var(bar)' is similar to:
+example(
+  {
+    # var(save the old value of $REPLY)
+    var(command)
+    {
+      foo $REPLY bar
+    } always {
+      # var(restore the old value of $REPLY)
+    }
+  }
+)
 
 cindex(substitution, command, current shell)
 cindex(substitution, command, non forking)
@@ -1946,13 +1957,35 @@ after evaluating the expression, var(param) names an array, then array
 expansion rules apply to the final substitution.
 
 A command enclosed in braces preceded by a dollar sign, and set off from
-the braces by whitespace, like `tt(${ )...tt( })', is replaced by its
+the braces by whitespace, like `tt(${)+znbsp()...+znbsp()tt(})', is replaced by its
 standard output.  Like `tt(${|)...tt(})' and unlike
 `tt($LPAR())...tt(RPAR())', the command executes in the current shell
 context with function local behaviors and does not create a subshell.
 Word splitting does not apply unless tt(SH_WORD_SPLIT) is set, but a
 single trailing newline is stripped unless the substitution is enclosed
 in double quotes.
+
+Intuitively,
+`var(foo) tt(${)+znbsp()var(command)+znbsp()tt(}) var(bar)' is
+roughly similar to
+`tt(function+LPAR()+RPAR() {) var(foo) tt($+LPAR()<"$1"+RPAR()) var(bar) tt(} =+LPAR())var(command)tt(RPAR())',
+but without the fork (that `tt(=+LPAR())...tt(+RPAR())' does)
+and the anonymous function,
+and with differences in the treatment of trailing newlines.
+That is,
+`var(foo) tt(${)+znbsp()var(command)+znbsp()tt(}) var(bar)' is roughly similar to:
+
+COMMENT(The use of a temporary file is an implementation detail.)
+example(
+  {
+    var(command) > var(anonymous temporary file)
+    {
+      var(foo) tt("$+LPAR()<)var(anonymous temporary file)tt(+RPAR()") var(bar)
+    } always {
+      rm -- var(anonymous temporary file)
+    }
+  }
+)
 
 Note that because `tt(${|)...tt(})' and the two related substitutions
 must be parsed at once as both string tokens and commands, all other

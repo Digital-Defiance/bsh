@@ -40,7 +40,7 @@
  * nmw_ind is the next free element, i.e. nmwbuf[nmw_ind] will be the next
  * element to be written (we never insert into omwbuf).  We initialise
  * nmw_ind to 1 to avoid the index stored in the character looking like a
- * NULL.  This wastees a word but it's safer than messing with pointers.
+ * NULL.  This wastes a word but it's safer than messing with pointers.
  *
  * The layout of the buffer is as a string of entries that consist of multiple
  * elements of the allocated array with no boundary (the code keeps track of
@@ -232,6 +232,13 @@ struct region_highlight *region_highlights;
  */
 /**/
 int n_region_highlights;
+
+
+/*
+ * Use special highlighting for the cursor position
+ */
+/**/
+int cursor_special;
 
 /*
  * Flag that highlighting of the region is active.
@@ -492,12 +499,12 @@ set_region_highlight(UNUSED(Param pm), char **aval)
     struct region_highlight *rhp;
 
     len = aval ? arrlen(aval) : 0;
+    free_region_highlights_memos();
     if (n_region_highlights != len + N_SPECIAL_HIGHLIGHTS) {
 	/* no null termination, but include special highlighting at start */
 	int newsize = len + N_SPECIAL_HIGHLIGHTS;
 	int diffsize = newsize - n_region_highlights;
 
-	free_region_highlights_memos();
 	region_highlights = (struct region_highlight *)
 	    zrealloc(region_highlights,
 		     sizeof(struct region_highlight) * newsize);
@@ -672,7 +679,6 @@ static REFRESH_STRING
 static int more_start,		/* more text before start of screen?	    */
     more_end,			/* more stuff after end of screen?	    */
     olnct,			/* previous number of lines		    */
-    ovln,			/* previous video cursor position line	    */
     lpromptw, rpromptw,		/* prompt widths on screen                  */
     lpromptwof,			/* left prompt width with real end position */
     lprompth,			/* lines taken up by the prompt		    */
@@ -688,7 +694,7 @@ static int more_start,		/* more text before start of screen?	    */
 static int
     omw_size,			/* allocated size of omwbuf */
     nmw_size,			/* allocated size of nmwbuf */
-    nmw_ind;			/* next insert point in nmw_ind */
+    nmw_ind;			/* next insert point in nmwbuf */
 #endif
 
 /*
@@ -998,6 +1004,8 @@ zrefresh(void)
      * improves speed a little in a common case.                             */
     if (inlist)
 	return;
+
+    queue_signals();
 
     /*
      * zrefresh() is called from all over the place, so we can't
@@ -1321,6 +1329,8 @@ zrefresh(void)
 		} else {
 		    /* Single wide character */
 		    rpms.s->chr = *t;
+		    if (cursor_special && t == scs)
+			rpms.s->atr = all_attr;
 		}
 		rpms.s++;
 		while (--width > 0) {
@@ -1437,26 +1447,60 @@ zrefresh(void)
 #ifdef MULTIBYTE_SUPPORT
 	    if (WC_ISPRINT(*u)) {
 		int width = WCWIDTH(*u);
-		/* Handle wide characters as above */
-		if (width > rpms.sen - rpms.s) {
-		    do {
-			*rpms.s++ = zr_sp;
-		    } while (rpms.s < rpms.sen);
-		    nbuf[rpms.ln][winw + 1] = zr_nl;
-		    snextline(&rpms);
-		}
-		if (width > rpms.sen - rpms.s) {
-		    rpms.s->chr = ZWC('?');
-		    rpms.s->atr = all_attr;
-		    rpms.s++;
-		} else {
-		    rpms.s->chr = *u;
-		    rpms.s->atr = 0;
-		    rpms.s++;
-		    while (--width > 0) {
-			rpms.s->chr = WEOF;
-			rpms.s->atr = 0;
+		if (width > 0) {
+		    int ichars = 1;
+		    if (isset(COMBININGCHARS) && IS_BASECHAR(*u)) {
+			for (ichars = 1; u + ichars < outputline + outll; ichars++)
+			    if (!IS_COMBINING(u[ichars]))
+				break;
+		    }
+		    /* Handle wide characters as above */
+		    if (width > rpms.sen - rpms.s) {
+			do {
+			    *rpms.s++ = zr_sp;
+			} while (rpms.s < rpms.sen);
+			nbuf[rpms.ln][winw + 1] = zr_nl;
+			snextline(&rpms);
+		    }
+		    if (width > rpms.sen - rpms.s) {
+			rpms.s->chr = ZWC('?');
+			rpms.s->atr = all_attr;
 			rpms.s++;
+		    } else {
+			rpms.s->atr = 0;
+			if (ichars > 1)
+			    addmultiword(rpms.s, u, ichars);
+			else
+			    rpms.s->chr = *u;
+			rpms.s++;
+			while (--width > 0) {
+			    rpms.s->chr = WEOF;
+			    rpms.s->atr = 0;
+			    rpms.s++;
+			}
+		    }
+		    u += ichars - 1;
+		} else {
+		    /* either the COMBINING_CHARS option is off,
+		       or there was no base character, then render as special */
+		    char dispchars[11];
+		    char *dispptr = dispchars;
+		    wchar_t wc;
+		    if ((unsigned)*u > 0xffffU)
+			sprintf(dispchars, "<%.08x>", (unsigned)*u);
+		    else
+			sprintf(dispchars, "<%.04x>", (unsigned)*u);
+		    while (*dispptr) {
+			if (mbtowc(&wc, dispptr, 1) == 1) {
+			    rpms.s->chr = wc;
+			    rpms.s->atr = all_attr;
+			    rpms.s++;
+			    if (rpms.s == rpms.sen) {
+				nbuf[rpms.ln][winw + 1] = zr_nl;
+				snextline(&rpms);
+			    }
+			}
+			dispptr++;
 		    }
 		}
 	    }
@@ -1475,9 +1519,32 @@ zrefresh(void)
 		rpms.s->atr = all_attr;
 		rpms.s++;
 	    } else {
+#ifdef MULTIBYTE_SUPPORT
+		/* non-printable wide char */
+		char dispchars[11];
+		char *dispptr = dispchars;
+		wchar_t wc;
+		if ((unsigned)*u > 0xffffU)
+		    sprintf(dispchars, "<%.08x>", (unsigned)*u);
+		else
+		    sprintf(dispchars, "<%.04x>", (unsigned)*u);
+		while (*dispptr) {
+		    if (mbtowc(&wc, dispptr, 1) == 1) {
+			rpms.s->chr = wc;
+			rpms.s->atr = all_attr;
+			rpms.s++;
+			if (rpms.s == rpms.sen) {
+			    nbuf[rpms.ln][winw + 1] = zr_nl;
+			    snextline(&rpms);
+			}
+		    }
+		    dispptr++;
+		}
+#else
 		rpms.s->chr = *u;
 		rpms.s->atr = 0;
 		rpms.s++;
+#endif
 	    }
 	    if (rpms.s == rpms.sen) {
 		nbuf[rpms.ln][winw + 1] = zr_nl;	/* text wrapped */
@@ -1491,7 +1558,7 @@ zrefresh(void)
 	     */
 	    snextline(&rpms);
 	}
-	zfree(outputline, outsz);
+	zfree(outputline, (outsz+2) * ZLE_CHAR_SIZE);
 	free(statusdup);
     }
     *rpms.s = zr_zr;
@@ -1556,7 +1623,7 @@ zrefresh(void)
 	 * Ensure we don't start overwriting in the middle of a wide
 	 * character.
 	 */
-	while(rpms.sen > nbuf[rpms.tosln - 1] && rpms.sen->chr == WEOF) {
+	while(rpms.sen > nbuf[rpms.tosln] && rpms.sen->chr == WEOF) {
 	    extra_ellipsis++;
 	    rpms.sen--;
 	}
@@ -1631,7 +1698,7 @@ zrefresh(void)
 		zfree(obuf[iln], (winw + 2) * sizeof(**obuf));
 		for (t0 = iln; t0 != olnct; t0++)
 		    obuf[t0] = obuf[t0 + 1];
-		obuf[--olnct] = NULL;
+		obuf[olnct--] = NULL;
 	    }
 	/* don't try to insert a line if olnct = vmaxln (vmaxln is the number
 	   of lines that have been displayed by this routine) so that we don't
@@ -1641,6 +1708,7 @@ zrefresh(void)
 		     obuf[iln] && !ZR_strncmp(obuf[iln], nbuf[iln + 1], 16)) {
 		moveto(iln, 0);
 		tcout(TCINSLINE);
+		zfree(obuf[olnct], (winw + 2) * sizeof(**obuf));
 		for (t0 = olnct; t0 != iln; t0--)
 		    obuf[t0] = obuf[t0 - 1];
 		obuf[iln] = NULL;
@@ -1687,7 +1755,6 @@ individually */
     bufswap();
 
 /* store current values so we can use them next time */
-    ovln = rpms.nvln;
     olnct = nlnct;
     onumscrolls = numscrolls;
     if (nlnct > vmaxln)
@@ -1719,6 +1786,8 @@ singlelineout:
 
     if (remetafy)
 	metafy_line();
+
+    unqueue_signals();
 }
 
 #define tcinscost(X)   (tccan(TCMULTINS) ? tclen[TCMULTINS] : (X)*tclen[TCINS])
@@ -2006,7 +2075,7 @@ refreshline(int ln)
 		/*
 		 * inserting characters - characters pushed off the right
 		 * should be annihilated, but we don't do this if we're on the
-		 * last line lest undesired scrolling occurs due to `illegal'
+		 * last line lest undesired scrolling occurs due to `invalid'
 		 * characters on screen
 		 */ 
 		if (tccan(TCINS) && (vln != zterm_lines - 1)) {
@@ -2287,7 +2356,7 @@ tc_downcurs(int ct)
  */
 
 /**/
-static void
+void
 tcout_via_func(int cap, int arg, int (*outc)(int))
 {
     Shfunc tcout_func;
@@ -2452,7 +2521,7 @@ singlerefresh(ZLE_STRING_T tmpline, int tmpll, int tmpcs)
 
     for (t0 = 0; t0 < tmpll; t0++) {
 	unsigned ireg;
-	zattr base_attr = mixattrs(default_attr, default_attr, prompt_attr);
+	zattr base_attr = mixattrs(default_attr, default_mask, prompt_attr);
 	zattr all_attr;
 	struct region_highlight *rhp;
 	/*

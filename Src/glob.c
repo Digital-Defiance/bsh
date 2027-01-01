@@ -605,7 +605,7 @@ scanner(Complist q, int shortcircuit)
 	int dirs = !!q->next;
 	DIR *lock = opendir(fn);
 	char *subdirs = NULL;
-	int subdirlen = 0;
+	size_t subdirlen = 0, subdircap = 0;
 
 	if (lock == NULL)
 	    return;
@@ -677,8 +677,14 @@ scanner(Complist q, int shortcircuit)
 			    continue;
 		    }
 		    l = strlen(fn) + 1;
-		    subdirs = hrealloc(subdirs, subdirlen, subdirlen + l
-				       + sizeof(int));
+		    /* Other heap allocations can prevent hrealloc() from
+		     * extending the buffer in place.  Grow geometrically so
+		     * even retained copies take linear space in total. */
+		    if (subdirlen + l + sizeof(int) > subdircap) {
+			size_t cap = 2 * (subdirlen + l + sizeof(int));
+			subdirs = hrealloc(subdirs, subdircap, cap);
+			subdircap = cap;
+		    }
 		    strcpy(subdirs + subdirlen, fn);
 		    subdirlen += l;
 		    /* store the count of errors made so far, too */
@@ -711,7 +717,7 @@ scanner(Complist q, int shortcircuit)
 		    return;
 		pathbuf[pathpos = oppos] = '\0';
 	    }
-	    hrealloc(subdirs, subdirlen, 0);
+	    hrealloc(subdirs, subdircap, 0);
 	}
     }
     if (pbcwdsav < pathbufcwd) {
@@ -896,7 +902,6 @@ qgetmodespec(char **s)
     if ((c = *p) == '=' || c == Equals || c == '+' || c == '-' ||
 	c == '?' || c == Quest || (c >= '0' && c <= '7')) {
 	end = 0;
-	c = 0;
     } else {
 	end = (c == '<' ? '>' :
 	       (c == '[' ? ']' :
@@ -1553,14 +1558,14 @@ zglob(LinkList list, LinkNode np, int nountok)
 			    if ((pw = getpwnam(unmeta(s + arglen))))
 				data = pw->pw_uid;
 			    else {
-				zerr("unknown username '%s'", s + arglen);
+				zerr("unknown user name: %s", s + arglen);
 				data = 0;
 			    }
 			    *tt = sav;
 #else /* !USE_GETPWNAM */
 			    sav = *tt;
 			    *tt = '\0';
-			    zerr("unable to resolve non-numeric username '%s'", s + arglen);
+			    zerr("unable to resolve non-numeric user name: %s", s + arglen);
 			    *tt = sav;
 			    data = 0;
 #endif /* !USE_GETPWNAM */
@@ -1595,13 +1600,13 @@ zglob(LinkList list, LinkNode np, int nountok)
 			    if ((gr = getgrnam(s + arglen)))
 				data = gr->gr_gid;
 			    else {
-				zerr("unknown group");
+				zerr("unknown group name: %s", s + arglen);
 				data = 0;
 			    }
 			    *tt = sav;
 #else /* !USE_GETGRNAM */
 			    sav = *tt;
-			    zerr("unknown group");
+			    zerr("unable to resolve non-numeric group name: %s", s + arglen);
 			    data = 0;
 #endif /* !USE_GETGRNAM */
 			    if (sav)
@@ -1846,10 +1851,13 @@ zglob(LinkList list, LinkNode np, int nountok)
 		    break;
 		}
 		default:
-		    untokenize(--s);
-		    zerr("unknown file attribute: %c", *s);
-		    restore_globstate(saved);
-		    return;
+		    {
+			untokenize(--s);
+			convchar_t attr = unmeta_one(s, NULL);
+			zerr("unknown file attribute: %c", attr);
+			restore_globstate(saved);
+			return;
+		    }
 		}
 	    }
 	    if (func) {
@@ -2021,6 +2029,7 @@ zglob(LinkList list, LinkNode np, int nountok)
 
 			/* Parsed OK, execute for each name */
 			for (tmpptr = matchbuf; tmpptr < matchptr; tmpptr++) {
+			    unsetparam("REPLY");
 			    setsparam("REPLY", ztrdup(tmpptr->name));
 			    execode(prog, 1, 0, "globsort");
 			    if (!errflag)
@@ -2414,12 +2423,8 @@ xpandbraces(LinkList list, LinkNode *np)
 	    do {
 		char *ncptr;
 		int nclen;
-#ifdef MULTIBYTE_SUPPORT
-		mb_charinit();
-		ncptr = wcs_nicechar(cend, NULL, NULL);
-#else
-		ncptr = nicechar(cend);
-#endif
+		MB_CHARINIT();
+		ncptr = MB_NICECHAR(cend);
 		nclen = strlen(ncptr);
 		p = zhalloc(lenalloc + nclen);
 		memcpy(p, str3, strp);
@@ -2578,7 +2583,7 @@ xpandbraces(LinkList list, LinkNode *np)
 		cnt++;
 	    else if (*str == Outbrace)
 		cnt--;
-	    DPUTS(!*str, "BUG: illegal brace expansion");
+	    DPUTS(!*str, "BUG: invalid brace expansion");
 	}
 	/* Concatenate the string before the braces (str3), the section *
 	 * just found (str4) and the text after the braces (str2)       */
@@ -3111,6 +3116,9 @@ igetmatch(char **sp, Patprog p, int fl, int n, char *replstr,
 		imd.repllist = (fl & SUB_LIST) ? znewlinklist() : newlinklist();
 		if (repllistp)
 		     *repllistp = imd.repllist;
+		else {
+		    DPUTS((fl & SUB_LIST), "leaking a linklist");
+		}
 	    }
 	    ioff = 0;		/* offset into string */
 	    umlen = umltot;
@@ -3438,13 +3446,23 @@ igetmatch(char **sp, Patprog p, int fl, int n, char *replstr,
 	    /* Largest possible match at tail of string:       *
 	     * move forward along string until we get a match. *
 	     * Again there's no optimisation.                  */
-	    for (ioff = 0, t = s, umlen = uml; t <= send;
-		 ioff++, t++, umlen--) {
+	    for (ioff = 0, t = s, umlen = uml; t <= send; ioff++) {
 		set_pat_start(p, t-s);
 		if (pattrylen(p, t, send - t, umlen, &patstralloc, ioff)) {
 		    *sp = get_match_ret(&imd, t-s, uml);
 		    return 1;
 		}
+		if (fl & SUB_START)
+		    break;
+		if (t == send)
+		    break;
+		t++;
+		umlen--;
+	    }
+	    if (!(fl & SUB_START) && pattrylen(p, send, 0, 0,
+			                       &patstralloc, ioff)) {
+		*sp = get_match_ret(&imd, uml, uml);
+		return 1;
 	    }
 	    break;
 
@@ -4001,15 +4019,17 @@ qualsheval(char *name, UNUSED(struct stat *buf), UNUSED(off_t days), char *str)
 {
     Eprog prog;
 
-    if ((prog = parse_string(str, 0))) {
+    if ((prog = parse_ztring(str, 0))) {
 	int ef = errflag, lv = lastval, ret;
 	int cshglob = badcshglob;
 
 	unsetparam("reply");
+	unsetparam("REPLY");
 	setsparam("REPLY", ztrdup(name));
 	badcshglob = 0;
 
 	execode(prog, 1, 0, "globqual");
+	freeeprog(prog);
 
 	if ((ret = lastval))
 	    badcshglob |= cshglob;

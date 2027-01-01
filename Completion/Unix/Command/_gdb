@@ -42,14 +42,14 @@ else
 
   w=( "${(@)words[2,CURRENT-1]}" )
   while [[ "$w[1]" = -* ]]; do
-    [[ "$w[1]" = -(cd|se|tty|[decsxb]) ]] && shift 1 w
-    shift 1 w
+    [[ "$w[1]" = -([bcdeilpsxD]|cd|ex|ix|se|ui|eix|iex|pid|tty|baud|core|eiex|exec|command|symbols|annotate|directory|tclcommand|interpreter|eval-command|init-command|data-directory|editor-command|init-eval-command|early-init-command|early-init-eval-command) ]] && shift 1 w
+    (( $#w )) && shift 1 w
   done
 
-  if [[ $#w -gt 1 ]]; then
-    _alternative "files:: _files -g '*core*(-.)'" "processes:: _pids -m ${w[1]:t}"
-  else
+  if [[ $#w -eq 0 ]]; then
     _description files expl executable
     _files "$expl[@]" -g '*(-*)'
+  elif [[ $#w -eq 1 ]]; then
+    _alternative "files:: _files -g '*core*(-.)'" "processes:: _pids -m ${w[1]:t}"
   fi
 fi

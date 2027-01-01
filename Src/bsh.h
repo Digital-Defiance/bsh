@@ -29,6 +29,7 @@
 
 /* A few typical macros */
 #define minimum(a,b)  ((a) < (b) ? (a) : (b))
+#define maximum(a,b)  ((a) > (b) ? (a) : (b))
 
 /*
  * Our longest integer type:  will be a 64 bit either if long already is,
@@ -758,7 +759,6 @@ enum {
     VALFLAG_INV =	0x0001,	/* We are performing inverse subscripting */
     VALFLAG_EMPTY =	0x0002,	/* Subscripted range is empty */
     VALFLAG_SUBST =	0x0004,	/* Substitution, so apply padding, case flags */
-    VALFLAG_REFSLICE=	0x0008	/* Value is a reference to an array slice */
 };
 
 #define MAX_ARRLEN    262144
@@ -1301,8 +1301,8 @@ enum {
 struct cmdnam {
     struct hashnode node;
     union {
-	char **name;		/* full pathname for external commands */
-	char *cmd;		/* file name for hashed commands       */
+	char **name;		/* pointer into path array for external commands */
+	char *cmd;		/* file name for hashed commands */
     }
     u;
 };
@@ -2141,7 +2141,9 @@ enum {
      * This is normal for associative arrays but variant behaviour for
      * normal arrays.
      */
-    ASSPM_KEY_VALUE = 1 << 4
+    ASSPM_KEY_VALUE = 1 << 4,
+    /* Named references are not followed */
+    ASSPM_NONAMEREF = 1 << 5
 };
 
 /* node for named directory hash table (nameddirtab) */
@@ -2518,7 +2520,6 @@ enum {
     RCS,
     RECEXACT,
     REMATCHPCRE,
-    RESTRICTED,
     RMSTARSILENT,
     RMSTARWAIT,
     SHAREHISTORY,
@@ -2635,6 +2636,7 @@ struct ttyinfo {
 #define TERM_NOUP	0x04	/* terminal has no up capability */
 #define TERM_SHORT	0x08	/* terminal is < 3 lines high */
 #define TERM_NARROW	0x10	/* terminal is < 3 columns wide */
+#define TERM_NOCOLOUR	0x20	/* terminal is known but has no colour */
 
 /* interesting termcap strings */
 
@@ -3239,6 +3241,7 @@ enum {
     ZLE_CMD_SET_KEYMAP,
     ZLE_CMD_GET_KEY,
     ZLE_CMD_SET_HIST_LINE,
+    ZLE_CMD_GET_HIST_LINE,
     ZLE_CMD_PREEXEC,
     ZLE_CMD_POSTEXEC,
     ZLE_CMD_CHPWD
@@ -3286,6 +3289,8 @@ typedef wint_t convchar_t;
 #define MB_CHARINIT()		mb_charinit()
 #define MB_CHARLENCONV(str, len, cp)	mb_charlenconv((str), (len), (cp))
 #define MB_CHARLEN(str, len)	mb_charlenconv((str), (len), NULL)
+
+#define MB_NICECHAR(cp)		wcs_nicechar((cp), NULL, NULL)
 
 /*
  * We replace broken implementations with one that uses Unicode
@@ -3365,6 +3370,8 @@ typedef int convchar_t;
 #define MB_CHARINIT()
 #define MB_CHARLENCONV(str, len, cp) charlenconv((str), (len), (cp))
 #define MB_CHARLEN(str, len) ((len) ? 1 : 0)
+
+#define MB_NICECHAR(cp)		nicechar((cp))
 
 #define WCWIDTH_WINT(c)	(1)
 

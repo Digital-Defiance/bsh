@@ -3,10 +3,10 @@
 %prep
 
   if ( zmodload -s bsh/zpty ); then
-    source $ZTST_srcdir/comptest
+    source $ZTST_comptest
     mkdir comp.tmp
     cd comp.tmp
-    comptestinit -z $ZTST_testdir/../Src/bsh && {
+    comptestinit && {
       comptesteval 'compdef _tst tst'
       tst_describe() { comptesteval "_tst() { _describe ${${(@q+)@}} }" }
     }
@@ -91,6 +91,14 @@
 >NO:{z}
 >NO:{x}
 >line: {tst cx}{}
+
+  tst_describe %2Fdesc%f '(a:adesc b:%2Fbdesc%f)'
+  comptest $'tst \t'
+0:% in descriptions
+>line: {tst }{}
+>DESCRIPTION:{%2Fdesc%f}
+>NO:{a  -- adesc}
+>NO:{b  -- %2Fbdesc%f}
 
 %clean
 

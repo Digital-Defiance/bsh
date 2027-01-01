@@ -437,8 +437,8 @@ checkparams(char *p)
     int t0, n, l = strlen(p), e = 0;
     struct hashnode *hn;
 
-    for (t0 = paramtab->hsize - 1, n = 0; n < 2 && t0 >= 0; t0--)
-	for (hn = paramtab->nodes[t0]; n < 2 && hn; hn = hn->next)
+    for (t0 = realparamtab->hsize - 1, n = 0; n < 2 && t0 >= 0; t0--)
+	for (hn = realparamtab->nodes[t0]; n < 2 && hn; hn = hn->next)
 	    if (pfxlen(p, hn->nam) == l) {
 		n++;
 		if ((int)strlen(hn->nam) == l)
@@ -538,7 +538,7 @@ parambeg(char *s)
 	 * This is really a parameter expression (not $(...) or $[...]
 	 * or $'...').
 	 */
-	char *b = p + 1, *e = b;
+	char *b = p + 1, *e;
 	int n = 0, br = 1;
 
 	if (*b == Inbrace) {
@@ -1512,7 +1512,8 @@ get_comp_string(void)
 	    zlemetacs_qsub - wb) {
 	    s = NULL;
 	    inwhat = IN_MATH;
-	    if ((keypm = (Param) paramtab->getnode(paramtab, varname)) &&
+	    if ((keypm = (Param)
+		 realparamtab->getnode(realparamtab, varname)) &&
 		(keypm->node.flags & PM_HASHED))
 		insubscr = 2;
 	    else
@@ -1612,7 +1613,8 @@ get_comp_string(void)
 		zsfree(varname);
 		varname = ztrdup(nb);
 		*ne = sav;
-		if ((keypm = (Param) paramtab->getnode(paramtab, varname)) &&
+		if ((keypm = (Param)
+		     realparamtab->getnode(realparamtab, varname)) &&
 		    (keypm->node.flags & PM_HASHED))
 		    insubscr = 2;
 	    }
@@ -1655,7 +1657,7 @@ get_comp_string(void)
 	     * so start at the beginning of the line and continue
 	     * until cspos.
 	     */
-	    wptr = cptr = zlemetaline;
+	    wptr = zlemetaline;
 	    for (;;) {
 		cptr = itype_end(wptr, IIDENT, 0);
 		if (cptr == wptr) {
@@ -1678,7 +1680,7 @@ get_comp_string(void)
 	    char *sqbr = zlemetaline + wb - 1, *cptr, *wptr;
 
 	    /* Need to search forward for word characters */
-	    cptr = wptr = zlemetaline;
+	    wptr = zlemetaline;
 	    for (;;) {
 		cptr = itype_end(wptr, IIDENT, 0);
 		if (cptr == wptr) {
@@ -1693,7 +1695,8 @@ get_comp_string(void)
 	    if (wptr < sqbr) {
 		zsfree(varname);
 		varname = ztrduppfx(wptr, sqbr - wptr);
-		if ((keypm = (Param) paramtab->getnode(paramtab, varname)) &&
+		if ((keypm = (Param)
+		     realparamtab->getnode(realparamtab, varname)) &&
 		    (keypm->node.flags & PM_HASHED)) {
 		    if (insubscr != 3)
 			insubscr = 2;
@@ -1706,7 +1709,7 @@ get_comp_string(void)
     }
     /* This variable will hold the current word in quoted form. */
     offs = zlemetacs - wb;
-    if ((p = parambeg(s))) {
+    if (parambeg(s)) {
 	for (p = s; *p; p++)
 	    if (*p == Dnull)
 		*p = '"';
@@ -1771,9 +1774,9 @@ get_comp_string(void)
 	 * \! in double quotes is extracted by the history code before normal
 	 * parsing, so sanitize it here, too.
 	 */
-        if (instring == QT_DOUBLE) {
+        if (instring == QT_DOUBLE && isset(BANGHIST) && bangchar) {
             for (q = s; *q; q++)
-                if (*q == '\\' && q[1] == '!')
+                if (*q == '\\' && (unsigned char)q[1] == bangchar)
                     *q = Bnull;
         }
     }
@@ -2205,7 +2208,7 @@ get_comp_string(void)
 		    char sav = *lastp;
 
 		    *lastp = '\0';
-		    untokenize(lastprebr = ztrdup(s));
+		    untokenize(lastprebr = ztrdup(quotename(s)));
 		    *lastp = sav;
 		}
 		if ((lastpostbr = ztrdup(firsts)))
@@ -2251,7 +2254,7 @@ inststrlen(char *str, int move, int len)
 	free(zlestr);
 	zsfree(instr);
 	if (move)
-	    zlecs += len;
+	    zlecs += zlelen;
     }
     return len;
 }
@@ -2884,6 +2887,7 @@ magicspace(char **args)
     ZLE_STRING_T bangq;
     ZLE_CHAR_T zlebangchar[1];
     int ret;
+    int bangq_off;
 #ifdef MULTIBYTE_SUPPORT
     mbstate_t mbs;
 #endif
@@ -2910,8 +2914,12 @@ magicspace(char **args)
 	    break;
     }
 
+    /* selfinsert can call spaceinline which can realloc zleline, we can't
+     * use the bangq pointer after that */
+    bangq_off = (bangq < zleline + zlell) ? (int)(bangq - zleline) : -1;  
+
     if (!(ret = selfinsert(args)) &&
-	(!bangq || bangq + 2 > zleline + zlecs))
+	(bangq_off < 0 || bangq_off + 2 > zlecs))
 	doexpandhist();
     return ret;
 }
@@ -2929,7 +2937,7 @@ static int cmdwb, cmdwe;
 
 /**/
 static char *
-getcurcmd(void)
+getcurcmd(int trackpos)
 {
     int curlincmd;
     char *s = NULL;
@@ -2957,6 +2965,17 @@ getcurcmd(void)
     strinend();
     inpop();
     errflag &= ~ERRFLAG_ERROR;
+    if (s && trackpos) {
+	/* cmdwb and cmdwe are indices in zlemetaline, but we need indices
+	 * into zleline, so do a little trick: use cmdwe as the length and
+	 * cmdwb as the 'cursor position', this gives us both conversions
+	 * in a single call to stringaszleline */
+	char *prefix = zalloc(cmdwe + 1);
+	memcpy(prefix, zlemetaline, cmdwe);
+	prefix[cmdwe] = '\0';
+	free(stringaszleline(prefix, cmdwb, &cmdwe, NULL, &cmdwb));
+	free(prefix);
+    }
     unmetafy_line();
     zcontext_restore();
 
@@ -2974,7 +2993,7 @@ processcmd(UNUSED(char **args))
     int m = zmult, na = noaliases;
 
     noaliases = 1;
-    s = getcurcmd();
+    s = getcurcmd(0);
     noaliases = na;
     if (!s)
 	return 1;
@@ -3005,7 +3024,7 @@ expandcmdpath(UNUSED(char **args))
     ZLE_STRING_T zlestr;
 
     noaliases = 1;
-    s = getcurcmd();
+    s = getcurcmd(1);
     noaliases = na;
     if (!s)
 	return 1;
@@ -3026,8 +3045,8 @@ expandcmdpath(UNUSED(char **args))
     ZS_strncpy(zleline + zlecs, zlestr, strll);
     free(zlestr);
     zlecs = oldcs;
-    if (zlecs >= cmdwe - 1)
-	zlecs += cmdwe - cmdwb + strlen(str);
+    if (zlecs >= cmdwb)
+	zlecs += strll - (cmdwe - cmdwb);
     if (zlecs > zlell)
 	zlecs = zlell;
     return 0;

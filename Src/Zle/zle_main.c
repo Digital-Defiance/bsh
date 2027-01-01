@@ -1154,7 +1154,7 @@ zlecore(void)
 		    break;
 	    }
 	    handleprefixes();
-	    /* for vi mode, make sure the cursor isn't somewhere illegal */
+	    /* for vi mode, make sure the cursor isn't somewhere invalid */
 	    if (invicmdmode() && zlecs > findbol() &&
 		(zlecs == zlell || zleline[zlecs] == ZWC('\n')))
 		DECCS();
@@ -1272,10 +1272,10 @@ zleread(char **lp, char **rp, int flags, int context, char *init, char *finish)
     raw_lp = lp;
     txtcurrentattrs = txtpendingattrs = txtunknownattrs = 0;
     lpromptbuf = promptexpand(lp ? *lp : NULL, 1,
-	    markers[flags == ZLCON_LINE_CONT ? 2 : 1], NULL, NULL);
+	    markers[context == ZLCON_LINE_CONT ? 2 : 1], NULL, NULL);
     pmpt_attr = txtcurrentattrs;
     raw_rp = rp;
-    rpromptbuf = promptexpand(rp ? *rp : NULL, 1, markers[2], NULL, NULL);
+    rpromptbuf = promptexpand(rp ? *rp : NULL, 1, markers[3], NULL, NULL);
     rpmpt_attr = txtcurrentattrs;
     prompt_attr = mixattrs(pmpt_attr, pmpt_attr & TXT_ATTR_ALL, rpmpt_attr);
     free_prepostdisplay();
@@ -1345,6 +1345,7 @@ zleread(char **lp, char **rp, int flags, int context, char *init, char *finish)
     initmodifier(&zmod);
     prefixflag = 0;
     region_active = 0;
+    cursor_special = 0;
 
     /* semantic prompt marker printed before first prompt */
     if (*markers)
@@ -1867,7 +1868,7 @@ bin_vared(char *name, char **args, Options ops, UNUSED(int func))
 	createparam(args[0], type);
     }
     queue_signals();
-    pm = (Param) paramtab->getnode(paramtab, args[0]);
+    pm = (Param) realparamtab->getnode(realparamtab, args[0]);
     if (pm && (PM_TYPE(pm->node.flags) & (PM_ARRAY|PM_HASHED))) {
 	char **a;
 
@@ -2022,7 +2023,8 @@ reexpandprompt(void)
 	    looping = reexpanding;
 
 	    txtcurrentattrs = txtpendingattrs = txtunknownattrs = 0;
-	    new_lprompt = promptexpand(raw_lp ? *raw_lp : NULL, 1, markers[0], NULL, NULL);
+	    new_lprompt = promptexpand(raw_lp ? *raw_lp : NULL, 1,
+		    markers[zlecontext == ZLCON_LINE_CONT ? 2 : 1], NULL, NULL);
 	    pmpt_attr = txtcurrentattrs;
 	    free(lpromptbuf);
 	    lpromptbuf = new_lprompt;
@@ -2030,7 +2032,7 @@ reexpandprompt(void)
 	    if (looping != reexpanding)
 		continue;
 
-	    new_rprompt = promptexpand(raw_rp ? *raw_rp : NULL, 1, markers[2], NULL, NULL);
+	    new_rprompt = promptexpand(raw_rp ? *raw_rp : NULL, 1, markers[3], NULL, NULL);
 	    rpmpt_attr = txtcurrentattrs;
 	    prompt_attr = mixattrs(pmpt_attr, pmpt_attr & TXT_ATTR_ALL, rpmpt_attr);
 	    free(rpromptbuf);
@@ -2051,7 +2053,7 @@ resetprompt(UNUSED(char **args))
     return redisplay(NULL);
 }
 
-/* same bug called from outside zle */
+/* same but called from outside zle */
 
 /**/
 static void
@@ -2076,6 +2078,7 @@ trashzle(void)
 	int sl = showinglist;
 	showinglist = 0;
 	trashedzle = 1;
+	custom_cursor_form = ztrdup("");
 	zrefresh();
 	showinglist = sl;
 	treplaceattrs(prompt_attr);
@@ -2184,6 +2187,14 @@ zle_main_entry(int cmd, va_list ap)
 	break;
     }
 
+    case ZLE_CMD_GET_HIST_LINE:
+    {
+	zlong *p = va_arg(ap, zlong *);
+	*p = histline;
+
+	break;
+    }
+
     case ZLE_CMD_PREEXEC:
 	mark_output(1);
 	break;
@@ -2257,6 +2268,7 @@ setup_(UNUSED(Module m))
     kungetbuf = (char *) zalloc(kungetsz = 32);
     comprecursive = 0;
     rdstrs = NULL;
+    custom_cursor_form = ztrdup("");
 
     /* detect terminal color and features */
     if (shout)
@@ -2333,6 +2345,7 @@ finish_(UNUSED(Module m))
     cleanup_keymaps();
     deletehashtable(thingytab);
 
+    zsfree(custom_cursor_form);
     zfree(lastvichg.buf, lastvichg.bufsz);
     zfree(kungetbuf, kungetsz);
     free_isrch_spots();

@@ -113,6 +113,7 @@ static int h_m[1025], h_push, h_pop, h_free;
 union mem_align {
     zlong l;
     double d;
+    void *p;
 };
 
 #define H_ISIZE  sizeof(union mem_align)
@@ -123,6 +124,13 @@ union mem_align {
 
 /* Memory available for user data in heap h */
 #define ARENA_SIZEOF(h) ((h)->size - sizeof(struct heap))
+
+/*
+ * Sizes and addresses are rounded to multiples of H_ISIZE (and of M_ALIGN,
+ * which is the same) using bit masks, which only works for powers of two.
+ */
+typedef char mem_align_size_is_power_of_two
+    [(H_ISIZE & (H_ISIZE - 1)) == 0 ? 1 : -1];
 
 /* list of bsh heaps */
 
@@ -1028,8 +1036,9 @@ zrealloc(void *ptr, size_t size)
 /*
    Below is a simple segment oriented memory allocator for systems on
    which it is better than the system's one. Memory is given in blocks
-   aligned to an integer multiple of sizeof(union mem_align), which will
-   probably be 64-bit as it is the longer of zlong or double. Each block is
+   aligned to an integer multiple of sizeof(union mem_align), which is the
+   largest of zlong, double and void *. This is 64-bit on most platforms,
+   but 128-bit on 64-bit CHERI, where pointers are capabilities. Each block is
    preceded by a header which contains the length of the data part (in
    bytes). In allocated blocks only this field of the structure m_hdr is
    senseful. In free blocks the second field (next) is a pointer to the next

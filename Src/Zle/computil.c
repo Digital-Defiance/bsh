@@ -890,7 +890,7 @@ bin_compdescribe(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
 	    return 1;
 	}
     }
-    zwarnnam(nam, "invalid option: %s", args[0]);
+    zwarnnam(nam, "bad option: %s", args[0]);
     return 1;
 }
 
@@ -921,7 +921,8 @@ struct cadef {
     char *nonarg;		/* pattern for non-args (-A argument) */
 };
 
-#define CDF_SEP 1		/* -S was specified: -- terminates options */
+#define CDF_SEP  1		/* -S was specified: -- terminates options */
+#define CDF_ZSEP 2		/* -S -S was specified: - terminates options */
 
 /* Description for an option. */
 
@@ -1255,7 +1256,7 @@ parse_cadef(char *nam, char **args)
 	    if (*p == 's')
 		single = 1;
 	    else if (*p == 'S')
-		flags |= CDF_SEP;
+		flags |= (flags & CDF_SEP) ? CDF_ZSEP : CDF_SEP;
 	    else if (*p == 'A') {
 		if (p[1]) {
 		    nonarg = p + 1;
@@ -1470,6 +1471,9 @@ parse_cadef(char *nam, char **args)
 		    zwarnnam(nam, "invalid option definition: %s", *args);
 		    return NULL;
 		}
+		// treat empty description as if missing
+		if (p == descr)
+		    descr = NULL;
 		*p++ = '\0';
 		c = *p;
 	    } else
@@ -1507,7 +1511,7 @@ parse_cadef(char *nam, char **args)
 			atype = CAA_OPT;
 			p++;
 		    } else if (*p == '*') {
-			if (*++p != ':') {
+			if (*++p && *p != ':') {
 			    char sav;
 
 			    for (end = p++; *p && *p != ':'; p++)
@@ -1718,6 +1722,8 @@ get_cadef(char *nam, char **args)
  *
  * "d" is a complete set of argument/option definitions to scan.
  * "line" is the word we are scanning.
+ * "ign_active" indicates that whether an option def is active or not
+ *   should be ignored when matching
  * "full" indicates that the option must match a full word; otherwise
  *   we look for "=" arguments or prefixes.
  * *"end" is set to point to the end of the option, in some cases
@@ -1725,24 +1731,25 @@ get_cadef(char *nam, char **args)
  */
 
 static Caopt
-ca_get_opt(Cadef d, char *line, int full, char **end)
+ca_get_opt(Cadef d, char *line, int ign_active, int full, char **end)
 {
     Caopt p;
 
     /* The full string may be an option. */
 
-    for (p = d->opts; p; p = p->next)
-	if (p->active && !strcmp(p->name, line)) {
+    for (p = d->opts; p; p = p->next) {
+	if ((ign_active || p->active) && !strcmp(p->name, line)) {
 	    if (end)
 		*end = line + strlen(line);
 
 	    return p;
 	}
+    }
 
     if (!full) {
 	/* The string from the line probably only begins with an option. */
 	for (p = d->opts; p; p = p->next)
-	    if (p->active && ((!p->args || p->type == CAO_NEXT) ?
+	    if ((ign_active || p->active) && ((!p->args || p->type == CAO_NEXT) ?
 			      !strcmp(p->name, line) : strpfx(p->name, line))) {
 		int l = strlen(p->name);
 		if ((p->type == CAO_OEQUAL || p->type == CAO_EQUAL) &&
@@ -1766,7 +1773,7 @@ ca_get_opt(Cadef d, char *line, int full, char **end)
 /* Same as above, only for single-letter-style. */
 
 static Caopt
-ca_get_sopt(Cadef d, char *line, char **end, LinkList *lp)
+ca_get_sopt(Cadef d, char *line, int ign_active, char **end, LinkList *lp)
 {
     Caopt p, pp = NULL;
     char pre = *line++;
@@ -1775,8 +1782,8 @@ ca_get_sopt(Cadef d, char *line, char **end, LinkList *lp)
 
     *lp = NULL;
     for (p = NULL; *line; line++) {
-	if ((sidx = single_index(pre, *line)) != -1 &&
-	    (p = d->single[sidx]) && p->active && p->args) {
+	if (d->single && (sidx = single_index(pre, *line)) != -1 &&
+	    (p = d->single[sidx]) && (ign_active || p->active) && p->args) {
 	    if (p->type == CAO_NEXT) {
 		if (!l)
 		    *lp = l = newlinklist();
@@ -1792,7 +1799,7 @@ ca_get_sopt(Cadef d, char *line, char **end, LinkList *lp)
 		pp = p;
 		break;
 	    }
-	} else if (!p || (p && !p->active))
+	} else if (!p || (p && !(ign_active || p->active)))
 	    return NULL;
 	pp = (p->name[0] == pre ? p : NULL);
 	p = NULL;
@@ -1809,16 +1816,15 @@ static int
 ca_foreign_opt(Cadef curset, Cadef all, char *option)
 {
     Cadef d;
-    Caopt p;
+    LinkList l;
 
     for (d = all; d; d = d->snext) {
 	if (d == curset)
 	    continue;
-
-	for (p = d->opts; p; p = p->next) {
-	    if (!strcmp(p->name, option))
-		return 1;
-	}
+	if (ca_get_opt(d, option, 1, 0, NULL))
+	    return 1;
+	if (ca_get_sopt(d, option, 1, NULL, &l))
+	    return 1;
     }
     return 0;
 }
@@ -1928,7 +1934,7 @@ ca_inactive(Cadef d, char **xor, int cur, int opts)
 		    if (a && a->num == n && (!grp || (a->gsname &&
 			    !strncmp(a->gsname, grp, grplen))))
 			a->active = 0;
-		} else if ((opt = ca_get_opt(d, x, 1, NULL)) &&
+		} else if ((opt = ca_get_opt(d, x, 0, 1, NULL)) &&
 			(!grp || (opt->gsname && !strncmp(opt->gsname, grp, grplen))) &&
 			!(single && *opt->name && opt->name[1] && opt->name[2]))
 		    opt->active = 0;
@@ -2118,8 +2124,10 @@ ca_parse_line(Cadef d, Cadef all, int multi, int first)
 	    ca_inactive(d, argxor, cur - 1, 0);
 	    argxor = NULL;
 	}
-	if ((d->flags & CDF_SEP) && cur != compcurrent && state.actopts &&
-		!strcmp(line, "--")) {
+	if (cur != compcurrent && state.actopts &&
+		!(state.def && state.inopt) &&
+		(((d->flags & CDF_SEP) && !strcmp(line, "--")) ||
+		((d->flags & CDF_ZSEP) && !strcmp(line, "-")))) {
 	    ca_inactive(d, NULL, cur, 1);
 	    state.actopts = 0;
 	    continue;
@@ -2147,6 +2155,7 @@ ca_parse_line(Cadef d, Cadef all, int multi, int first)
 	    } else if ((state.def = state.def->next)) {
 		state.argbeg = cur;
 		state.argend = argend;
+		goto cont;
 	    } else if (sopts && nonempty(sopts)) {
 		state.curopt = (Caopt) uremnode(sopts, firstnode(sopts));
 		state.def = state.curopt->args;
@@ -2161,6 +2170,7 @@ ca_parse_line(Cadef d, Cadef all, int multi, int first)
 	    } else {
 		state.curopt = NULL;
 		state.opt = 1;
+		goto cont;
 	    }
 	} else {
 	    state.opt = state.arg = 1;
@@ -2176,7 +2186,7 @@ ca_parse_line(Cadef d, Cadef all, int multi, int first)
 	/* See if it's an option. */
 
 	if (state.opt == 2 && (*line == '-' || *line == '+') &&
-	    (state.curopt = ca_get_opt(d, line, 0, &pe)) &&
+	    (state.curopt = ca_get_opt(d, line, 0, 0, &pe)) &&
 	    (state.curopt->type == CAO_OEQUAL ?
 	     (compwords[cur] || pe[-1] == '=') :
 	     (state.curopt->type == CAO_EQUAL ?
@@ -2225,7 +2235,7 @@ ca_parse_line(Cadef d, Cadef all, int multi, int first)
 	    }
 	} else if (state.opt == 2 && d->single &&
 		   (*line == '-' || *line == '+') &&
-		   ((state.curopt = ca_get_sopt(d, line, &pe, &sopts)) ||
+		   ((state.curopt = ca_get_sopt(d, line, 0, &pe, &sopts)) ||
 		    (cur != compcurrent && sopts && nonempty(sopts)))) {
 	    /* Or maybe it's a single-letter option? */
 
@@ -2357,6 +2367,8 @@ ca_parse_line(Cadef d, Cadef all, int multi, int first)
 	}
 	/* Do the end-pattern test if needed. */
 
+    cont:
+
 	if (state.def && state.curopt &&
 	    (state.def->type == CAA_RREST || state.def->type == CAA_RARGS)) {
 	    if (state.def->end)
@@ -2378,8 +2390,6 @@ ca_parse_line(Cadef d, Cadef all, int multi, int first)
 	    endpat = patcompile(state.def->end, 0, NULL);
 
 	/* Copy the state into the global one. */
-
-    cont:
 
 	if (cur + 1 == compcurrent) {
 	    memcpy(&ca_laststate, &state, sizeof(state));
@@ -2632,7 +2642,7 @@ bin_comparguments(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
     case 'W': min = 3; max =  3; break;
     case 'n': min = 1; max =  1; break;
     default:
-	zwarnnam(nam, "invalid option: %s", args[0]);
+	zwarnnam(nam, "bad option: %s", args[0]);
 	return 1;
     }
     n = arrlen(args) - 1;
@@ -2807,7 +2817,7 @@ bin_comparguments(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
 	    subc = newlinklist();
 
 	    while (lstate) {
-		opt = ca_get_opt(lstate->d, args[1], 1, NULL);
+		opt = ca_get_opt(lstate->d, args[1], 0, 1, NULL);
 
 		if (opt && opt->args) {
 		    ret = 0;
@@ -3481,7 +3491,6 @@ cv_parse_word(Cvdef d)
                         more[-1] = sav;
                     } else {
                         zaddlinknode(state.vals, tricat(arg, compsuffix, ""));
-                        nosfx = 1;
                     }
                 } else
                     zaddlinknode(state.vals, ztrdup(""));
@@ -3525,7 +3534,7 @@ bin_compvalues(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
     case 'L': min = 3; max =  4; break;
     case 'v': min = 1; max =  1; break;
     default:
-	zwarnnam(nam, "invalid option: %s", args[0]);
+	zwarnnam(nam, "bad option: %s", args[0]);
 	return 1;
     }
     n = arrlen(args) - 1;
@@ -3887,7 +3896,7 @@ bin_comptags(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
     case 'S': min = 1; max =  1; break;
     case 'A': min = 2; max =  3; break;
     default:
-	zwarnnam(nam, "invalid option: %s", args[0]);
+	zwarnnam(nam, "bad option: %s", args[0]);
 	return 1;
     }
     n = arrlen(args) - 1;
@@ -4680,7 +4689,7 @@ cfp_opt_pats(char **pats, char *matcher)
 	    q = dupstring(q);
 	    t = q + strlen(q) - 1;
 	    if (*t == ')') {
-		for (s = t--; t > q; t--)
+		while (--t > q)
 		    if (*t == ')' || *t == '|' || *t == '~' || *t == '(')
 			break;
 		if (t != q && *t == '(')
@@ -4694,10 +4703,9 @@ cfp_opt_pats(char **pats, char *matcher)
 		    for (s = add; *s && !idigit(*s); s++);
 		    *s = '\0';
 		} else if (*q == '[') {
-		    int not;
 		    char *x = ++q;
 
-		    if ((not = (*x == '!' || *x == '^')))
+		    if (*x == '!' || *x == '^')
 			x++;
 		    for (; *x; x++) {
 			if (x[1] == '-' && x[2]) {
@@ -5009,7 +5017,7 @@ bin_compfiles(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
     case 'p':
     case 'P':
 	if (args[0][2] && (args[0][2] != '-' || args[0][3])) {
-	    zwarnnam(nam, "invalid option: %s", *args);
+	    zwarnnam(nam, "bad option: %s", *args);
 	    return 1;
 	} else {
 	    char **tmp;
@@ -5037,7 +5045,7 @@ bin_compfiles(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
 	}
     case 'i':
 	if (args[0][2]) {
-	    zwarnnam(nam, "invalid option: %s", *args);
+	    zwarnnam(nam, "bad option: %s", *args);
 	    return 1;
 	} else {
 	    char **tmp;
@@ -5093,7 +5101,7 @@ bin_compfiles(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
 	    return ret;
 	}
     }
-    zwarnnam(nam, "invalid option: %s", *args);
+    zwarnnam(nam, "bad option: %s", *args);
     return 1;
 }
 

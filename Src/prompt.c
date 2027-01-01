@@ -522,18 +522,18 @@ putpromptchar(int doprint, int endchar)
 	    if (!doprint)
 		switch(*bv->fm) {
 		  case '[':
-		    while(idigit(*++bv->fm));
-		    while(*++bv->fm != ']');
+		    while (idigit(*++bv->fm));
+		    while (*++bv->fm && *bv->fm != ']');
 		    continue;
 		  case '<':
-		    while(*++bv->fm != '<');
+		    while (*++bv->fm && *bv->fm != '<');
 		    continue;
 		  case '>':
-		    while(*++bv->fm != '>');
+		    while (*++bv->fm && *bv->fm != '>');
 		    continue;
 		  case 'D':
-		    if(bv->fm[1]=='{')
-			while(*++bv->fm != '}');
+		    if (bv->fm[1] == '{')
+			while (*++bv->fm && *bv->fm != '}');
 		    continue;
 		  default:
 		    continue;
@@ -1003,7 +1003,7 @@ static void
 addbufspc(int need)
 {
     need *= 2;   /* for metafication */
-    if((bv->bp - bv->buf) + need > bv->bufspc) {
+    if ((bv->bp - bv->buf) + need >= bv->bufspc) {
 	int bo = bv->bp - bv->buf;
 	int bo1 = bv->bp1 ? bv->bp1 - bv->buf : -1;
 	ptrdiff_t bufline_off = bv->bufline ? bv->bufline - bv->buf : -1;
@@ -1907,6 +1907,7 @@ struct highlight {
 
 static const struct highlight highlights[] = {
     { "reset", 0, TXT_ATTR_ALL },
+    { "none", 0, 0 },
     { "bold", TXTBOLDFACE, TXTFAINT },
     { "faint", TXTFAINT, TXTBOLDFACE },
     { "standout", TXTSTANDOUT, 0 },
@@ -1968,7 +1969,7 @@ truecolor_terminal(void)
 mod_export zattr
 match_colour(const char **teststrp, int is_fg, int colour)
 {
-    int shft, named = 0, tc;
+    int shft, tc;
     zattr on;
 
     if (is_fg) {
@@ -2009,7 +2010,7 @@ match_colour(const char **teststrp, int is_fg, int colour)
 	    } else if (colour <= -2) {
 		return TXT_ERROR;
 	    }
-	} else if ((named = ialpha(**teststrp))) {
+	} else if (ialpha(**teststrp)) {
 	    colour = match_named_colour(teststrp);
 	    if (colour == 8) /* default */
 		return 0;
@@ -2125,9 +2126,10 @@ match_highlight(const char *teststr, zattr *on_var, zattr *setmask, int *layer)
 		    teststr = val;
 		    found = 1;
 		}
-		/* delayed this to the end of the first iteration because
-		 * "noclear" isn't valid */
-		if (hl == highlights && (turn_off = strpfx("no", teststr)))
+		/* delayed this to the end of the second iteration because
+		 * "noreset" isn't valid and "none" starts with "no" */
+		if (!found && hl == highlights + 1 &&
+			(turn_off = strpfx("no", teststr)))
 		    teststr += 2;
 	    }
 	}
@@ -2199,9 +2201,9 @@ output_highlight(zattr atr, zattr mask, char *buf)
 	threebits &= threebits - 1; /* can't be both bold and faint */
 	threebits &= threebits - 1; /* strip next bit to allow one "no" entry */
 
-	if (threebits) { /* more remain - shorter to start with "none" */
+	if (threebits) { /* more remain - shorter to start with "reset" */
 	    mask &= atr; /* mark unset bits from atr as done */
-	    atrlen = 4;
+	    atrlen = 5;
 	    if (buf) {
 		strcpy(ptr, "reset");
 		ptr += 5;
@@ -2455,6 +2457,9 @@ set_colour_attribute(zattr atr, int fg_bg, int flags)
     int do_free, is_prompt = (flags & TSC_PROMPT) ? 1 : 0;
     int colour, tc, def, use_truecolor;
     int is_default_zle_highlight = 1;
+
+    if (termflags & (TERM_UNKNOWN | TERM_NOCOLOUR))
+	return;
 
     if (fg_bg == COL_SEQ_FG) {
 	colour = txtchangeget(atr, TXT_ATTR_FG_COL);

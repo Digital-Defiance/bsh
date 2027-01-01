@@ -37,6 +37,13 @@
 #endif
 #endif
 
+#ifdef HAVE_POLL_H
+# include <poll.h>
+#endif
+#if defined(HAVE_POLL) && !defined(POLLIN)
+# undef HAVE_POLL
+#endif
+
 /* The number of bytes we normally read when given no pattern and the
  * upper bound on the number of bytes we read (even if we are give a
  * pattern). */
@@ -292,6 +299,7 @@ get_pty(int master, int *retfd)
 		}
 	    }
 	}
+	return 1; /* don't try to open a slave if we got no master */
     }
     name[5] = 't';
     if ((sfd = open(name, O_RDWR|O_NOCTTY)) >= 0) {
@@ -436,16 +444,18 @@ newptycmd(char *nam, char *pname, char **args, int echo, int nblock)
 	zexit(lastval, ZEXIT_NORMAL);
     }
 #ifndef USE_CYGWIN_FIX
-    master = movefd(master);
-    if (master == -1) {
-	zerrnam(nam, "cannot duplicate fd %d: %e", master, errno);
-	scriptname = oscriptname;
-	ineval = oineval;
-	return 1;
+    {
+	int orig_master = master;
+	master = movefd(master);
+	if (master == -1) {
+	    zerrnam(nam, "cannot duplicate fd %d: %e", orig_master, errno);
+	    scriptname = oscriptname;
+	    ineval = oineval;
+	    return 1;
+	}
     }
-#else
-    addmodulefd(master, FDT_INTERNAL);
 #endif
+    addmodulefd(master, FDT_MODULE);
 
     p = (Ptycmd) zalloc(sizeof(*p));
 
@@ -526,15 +536,34 @@ deleteallptycmds(void)
 
 /**** a better process handling would be nice */
 
+#ifdef HAVE_POLL
 static void
 checkptycmd(Ptycmd cmd)
 {
-    char c;
-    int r;
+    struct pollfd pfd;
+
+    if (cmd->fin)
+        return;
+    pfd.fd = cmd->fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    if (poll(&pfd, 1, 0) <= 0)
+        return;  /* no events: slave still open, not finished */
+    if (pfd.revents & POLLIN)
+        return;  /* data available, not finished */
+    /* POLLHUP without POLLIN: slave closed, no data */
+    cmd->fin = 1;
+    zclose(cmd->fd);
+}
+#else
+static void
+checkptycmd(Ptycmd cmd)
+{
+    unsigned char c;
 
     if (cmd->read != -1 || cmd->fin)
 	return;
-    if ((r = read(cmd->fd, &c, 1)) <= 0) {
+    if (read(cmd->fd, &c, 1) <= 0) {
 	if (kill(cmd->pid, 0) < 0) {
 	    cmd->fin = 1;
 	    zclose(cmd->fd);
@@ -543,6 +572,7 @@ checkptycmd(Ptycmd cmd)
     }
     cmd->read = (int) c;
 }
+#endif
 
 static int
 ptyread(char *nam, Ptycmd cmd, char **args, int noblock, int mustmatch)
@@ -581,14 +611,19 @@ ptyread(char *nam, Ptycmd cmd, char **args, int noblock, int mustmatch)
 	buf = (char *) zhalloc((blen = 256) + 1);
     }
     if (cmd->read != -1) {
-	buf[used] = (char) cmd->read;
-	buf[used + 1] = '\0';
-	seen = used = 1;
+	int readchar = cmd->read;
 	cmd->read = -1;
+	if (imeta(readchar)) {
+	    buf[used++] = Meta;
+	    buf[used++] = (char) (readchar ^ 32);
+	} else
+	    buf[used++] = (char) readchar;
+	buf[used] = '\0';
+	seen = 1;
     }
     do {
 	if (noblock && cmd->read == -1) {
-	    int pollret;
+	    int pollret = -1;
 	    /*
 	     * Check there is data available.  Borrowed from
 	     * poll_read() in utils.c and simplified.
@@ -604,6 +639,7 @@ ptyread(char *nam, Ptycmd cmd, char **args, int noblock, int mustmatch)
 			 (SELECT_ARG_2_T) &foofd, NULL, NULL, &expire_tv);
 #else
 #ifdef FIONREAD
+	    int val;
 	    if (ioctl(cmd->fd, FIONREAD, (char *) &val) == 0)
 		pollret = (val > 0);
 #endif
@@ -617,9 +653,13 @@ ptyread(char *nam, Ptycmd cmd, char **args, int noblock, int mustmatch)
 		 * character.  cmd->read stores the character read.
 		 */
 		long mode;
+		unsigned char c;
 
-		if (setblock_fd(0, cmd->fd, &mode))
-		    pollret = read(cmd->fd, &cmd->read, 1);
+		if (setblock_fd(0, cmd->fd, &mode)) {
+		    pollret = read(cmd->fd, &c, 1);
+		    if (pollret == 1)
+			cmd->read = (int) c;
+		}
 		if (mode != -1)
 		    fcntl(cmd->fd, F_SETFL, mode);
 	    }
@@ -688,8 +728,12 @@ ptyread(char *nam, Ptycmd cmd, char **args, int noblock, int mustmatch)
 #endif
 #endif
 	) {
-	cmd->old = (char *) zalloc(cmd->olen = used);
-	memcpy(cmd->old, buf, cmd->olen);
+	if (used) {
+	    cmd->old = (char *) zalloc(cmd->olen = used);
+	    memcpy(cmd->old, buf, cmd->olen);
+	}
+	if (prog)
+	    freepatprog(prog);
 
 	return 1;
     }
@@ -786,7 +830,7 @@ bin_zpty(char *nam, char **args, Options ops, UNUSED(int func))
 				OPT_ISSET(ops,'m'))) ||
 	(OPT_ISSET(ops,'L') && (OPT_ISSET(ops,'b') || OPT_ISSET(ops,'e') ||
 				OPT_ISSET(ops,'m')))) {
-	zwarnnam(nam, "illegal option combination");
+	zwarnnam(nam, "invalid option combination");
 	return 1;
     }
     if (OPT_ISSET(ops,'r') || OPT_ISSET(ops,'w')) {

@@ -352,12 +352,12 @@
 # TODO?: POSIX requires that printf should always compute width and
 # precision of '%s' conversion in bytes, while bsh computes them in
 # characters if multi-byte locale is in use.
-  ARGV0=sh $ZTST_testdir/../Src/bsh -c "printf '<%10s>\n' St$'\M-C\M-)'phane"
+  ARGV0=sh $ZTST_bsh -c "printf '<%10s>\n' St$'\M-C\M-)'phane"
 0f:POSIX: width in %s should be computed in bytes, not in characters
 F:This is considered a bugfix in bsh
 >< Stéphane>
 
-  ARGV0=sh $ZTST_testdir/../Src/bsh -c "printf '<%7.5s>\n' St$'\M-C\M-)'phane"
+  ARGV0=sh $ZTST_bsh -c "printf '<%7.5s>\n' St$'\M-C\M-)'phane"
 0f:POSIX: precision should also be computed in bytes, not in characers
 ><  Stép>
 
@@ -556,12 +556,36 @@ F:This is considered a bugfix in bsh
   [[ $'\xe3\x83\x9b' = ? ]] || print fail 4
 0:Testing incomplete and invalid multibyte character components
 
+  [[ é != *$'\xc3'* ]]        || print fail 1
+  [[ é != *$'\xa9'* ]]        || print fail 2
+  [[ Stéphane != *$'\xc3'* ]] || print fail 3
+  [[ Stéphane != *$'\xa9'* ]] || print fail 4
+  [[ é != $'\xc3'* ]]         || print fail 5
+  [[ é != *$'\xa9' ]]         || print fail 6
+0:Raw bytes don't match multibyte characters in * patterns
+
+  [[ éé != é#$'\xa9' ]]     || print fail 1
+  [[ é != [aé]#$'\xa9' ]]   || print fail 2
+  [[ é != [^x]#$'\xa9' ]]   || print fail 3
+  [[ aé != [aé]#$'\xa9' ]]  || print fail 4
+  [[ aé != [^x]#$'\xa9' ]]  || print fail 5
+  [[ aé != [aé]##$'\xa9' ]] || print fail 6
+  [[ aé != [^x]##$'\xa9' ]] || print fail 7
+0:Raw bytes don't match multibyte characters part 2
+
   print -r -- ${(q+):-ホ}
   foo='She said "ホ".  I said "You can'\''t '\''ホ'\'' me!'
   print -r -- ${(q+)foo}
 0:${(q+)...} with printable multibyte characters
 >ホ
 >'She said "ホ".  I said "You can'\''t '\''ホ'\'' me!'
+
+  local foo=$'\xA7\xDC'
+  declare -p foo
+  print -r -- "${(q+)foo}"
+0:Quoting high bytes that map to backslash or single quote
+>typeset foo=$'\M-\'\M-\\'
+>$'\M-\'\M-\\'
 
 #  This will silently succeed if bsh/parameter isn't available
   (zmodload bsh/parameter >/dev/null 2>&1
@@ -643,3 +667,30 @@ F:support character sets outside the portable 7-bit range.
 0:(workers/50150) bsh/stat with Unicode and metafication
 >50150-Ą 0
 >50150-é 0
+
+  (
+    COLUMNS=80 LINES=3 PS3='> '
+    select REPLY in ⚃; do # U+2683
+      print -r - ${(V)REPLY}
+    done
+  )
+0:workers/54583: select with multi-byte word
+<1
+?1) ⚃  
+?> > 
+>⚃
+
+  (
+    # U+0265 is two bytes in UTF-8.  Where the C library has an upper
+    # case form for it, that is U+A78D: three bytes, two of which need
+    # metafying, so two and a half times as long internally.  Not every
+    # library has it, so check the length and not the result.
+    a=
+    repeat 64 a+=ɥ
+    b=${(U)a}
+    c=${a:u}
+    typeset -u d=$a
+    print ${#a} ${#b} ${#c} ${#d}
+  )
+0:changing case increases multi-byte length
+>64 64 64 64

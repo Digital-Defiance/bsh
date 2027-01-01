@@ -61,7 +61,7 @@ static struct builtin builtins[] =
     BUILTIN("declare", BINF_PLUSOPTS | BINF_MAGICEQUALS | BINF_PSPECIAL | BINF_ASSIGN, (HandlerFunc)bin_typeset, 0, -1, 0, "AE:%F:%HL:%R:%TUZ:%afghi:%klmnp:%rtuxz", NULL),
     BUILTIN("dirs", 0, bin_dirs, 0, -1, 0, "clpv", NULL),
     BUILTIN("disable", 0, bin_enable, 0, -1, BIN_DISABLE, "afmprs", NULL),
-    BUILTIN("disown", 0, bin_fg, 0, -1, BIN_DISOWN, NULL, NULL),
+    BUILTIN("disown", 0, bin_fg, 0, -1, BIN_DISOWN, "a", NULL),
     BUILTIN("echo", BINF_SKIPINVALID, bin_print, 0, -1, BIN_ECHO, "neE", "-"),
     BUILTIN("emulate", 0, bin_emulate, 0, -1, 0, "lLR", NULL),
     BUILTIN("enable", 0, bin_enable, 0, -1, BIN_ENABLE, "afmprs", NULL),
@@ -390,9 +390,8 @@ execbuiltin(LinkList args, LinkList assigns, Builtin bn)
 		/* The above loop may have exited on an invalid option.  (We  *
 		 * assume that any option requiring metafication is invalid.) */
 		if (*arg) {
-		    if(*arg == Meta)
-			*++arg ^= 32;
-		    zwarnnam(name, "bad option: %c%c", "+-"[sense], *arg);
+		    convchar_t warg = unmeta_one(arg, NULL);
+		    zwarnnam(name, "bad option: %c%c", "+-"[sense], warg);
 		    return 1;
 		}
 		arg = *++argv;
@@ -622,18 +621,20 @@ bin_set(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
 	hadplus |= !action;
 	if(!args[0][1])
 	    *args = "--";
-	while (*++*args) {
-	    if(**args == Meta)
-		*++*args ^= 32;
-	    if(**args != '-' || action)
+	++*args;
+	while (**args) {
+	    int sz;
+	    convchar_t arg = unmeta_one(*args, &sz);
+	    *args += sz;
+	    if(arg != '-' || action)
 		hadopt = 1;
 	    /* The pseudo-option `--' signifies the end of options. */
-	    if (**args == '-') {
+	    if (arg == '-') {
 		hadend = 1;
 		args++;
 		goto doneoptions;
-	    } else if (**args == 'o') {
-		if (!*++*args)
+	    } else if (arg == 'o') {
+		if (!**args)
 		    args++;
 		if (!*args) {
 		    printoptionstates(hadplus);
@@ -645,8 +646,8 @@ bin_set(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
 		else if(dosetopt(optno, action, 0, opts))
 		    zerrnam(nam, "can't change option: %s", *args);
 		break;
-	    } else if(**args == 'A') {
-		if(!*++*args)
+	    } else if(arg == 'A') {
+		if(!**args)
 		    args++;
 		array = action ? 1 : -1;
 		arrayname = *args;
@@ -658,13 +659,13 @@ bin_set(char *nam, char **args, UNUSED(Options ops), UNUSED(int func))
 		    goto doneoptions;
 		}
 		break;
-	    } else if (**args == 's')
+	    } else if (arg == 's')
 		sort = action ? 1 : -1;
 	    else {
-	    	if (!(optno = optlookupc(**args)))
-		    zerrnam(nam, "bad option: -%c", **args);
+	    	if (!(optno = optlookupc(arg)))
+		    zerrnam(nam, "bad option: -%c", arg);
 		else if(dosetopt(optno, action, 0, opts))
-		    zerrnam(nam, "can't change option: -%c", **args);
+		    zerrnam(nam, "can't change option: -%c", arg);
 	    }
 	}
 	args++;
@@ -806,13 +807,13 @@ set_pwd_env(void)
 
     /* update the PWD and OLDPWD shell parameters */
 
-    pm = (Param) paramtab->getnode(paramtab, "PWD");
+    pm = (Param) realparamtab->getnode2(realparamtab, "PWD");
     if (pm && PM_TYPE(pm->node.flags) != PM_SCALAR) {
 	pm->node.flags &= ~PM_READONLY;
 	unsetparam_pm(pm, 0, 1);
     }
 
-    pm = (Param) paramtab->getnode(paramtab, "OLDPWD");
+    pm = (Param) realparamtab->getnode2(realparamtab, "OLDPWD");
     if (pm && PM_TYPE(pm->node.flags) != PM_SCALAR) {
 	pm->node.flags &= ~PM_READONLY;
 	unsetparam_pm(pm, 0, 1);
@@ -821,10 +822,10 @@ set_pwd_env(void)
     assignsparam("PWD", ztrdup(pwd), 0);
     assignsparam("OLDPWD", ztrdup(oldpwd), 0);
 
-    pm = (Param) paramtab->getnode(paramtab, "PWD");
+    pm = (Param) realparamtab->getnode2(realparamtab, "PWD");
     if (!(pm->node.flags & PM_EXPORTED))
 	addenv(pm, pwd);
-    pm = (Param) paramtab->getnode(paramtab, "OLDPWD");
+    pm = (Param) realparamtab->getnode2(realparamtab, "OLDPWD");
     if (!(pm->node.flags & PM_EXPORTED))
 	addenv(pm, oldpwd);
 }
@@ -2036,13 +2037,8 @@ typeset_single(char *cname, char *pname, Param pm, int func,
 	    (on & ~(PM_NAMEREF|PM_LOCAL|PM_READONLY))) {
 	    /* Changing type of PM_SPECIAL|PM_AUTOLOAD is a fatal error.  *
 	     * Should this be a fatal error as well, rather than warning? */
-	    if (pm->width)
-		zwarnnam(cname,
-			 "%s: can't change type via subscript reference",
-			 pm->u.str);
-	    else
-		zwarnnam(cname, "%s: can't change type of a named reference",
-			 pname);
+	    zwarnnam(cname, "%s: can't change type of a named reference",
+		     pname);
 	    return NULL;
 	}
     }
@@ -2057,7 +2053,8 @@ typeset_single(char *cname, char *pname, Param pm, int func,
      * POSIXBUILTINS horror: we need to retain the 'readonly' or 'export'
      * flags of an unset parameter.
      */
-    usepm = pm && (!(pm->node.flags & PM_UNSET) || OPT_ISSET(ops, 'p') ||
+    usepm = pm && (!(pm->node.flags & PM_UNSET) ||
+		   (pm->node.flags & PM_DECLARED) || OPT_ISSET(ops, 'p') ||
 		   (isset(POSIXBUILTINS) &&
 		    (pm->node.flags & (PM_READONLY|PM_EXPORTED))));
 
@@ -2106,22 +2103,22 @@ typeset_single(char *cname, char *pname, Param pm, int func,
 	}
 	tc = 1;
 	if (OPT_MINUS(ops,'p'))
-	    usepm = (on & pm->node.flags);
+	    usepm = !!(on & pm->node.flags);
 	else if (OPT_PLUS(ops,'p'))
-	    usepm = (off & pm->node.flags);
+	    usepm = !!(off & pm->node.flags);
 	else
 	    usepm = 0;
     }
     else if (usepm || newspecial != NS_NONE) {
 	int chflags = ((off & pm->node.flags) | (on & ~pm->node.flags)) &
 	    (PM_INTEGER|PM_EFLOAT|PM_FFLOAT|PM_HASHED|
-	     PM_ARRAY|PM_TIED|PM_AUTOLOAD);
+	     PM_ARRAY|PM_NAMEREF|PM_TIED|PM_AUTOLOAD);
 	/* keep the parameter if just switching between floating types */
 	if ((tc = chflags && chflags != (PM_EFLOAT|PM_FFLOAT))) {
 	    if (OPT_MINUS(ops,'p'))
-		usepm = (on & pm->node.flags);
+		usepm = !!(on & pm->node.flags);
 	    else if (OPT_PLUS(ops,'p'))
-		usepm = (off & pm->node.flags);
+		usepm = !!(off & pm->node.flags);
 	    else
 		usepm = 0;
 	}
@@ -2211,6 +2208,17 @@ typeset_single(char *cname, char *pname, Param pm, int func,
 	    on |= PM_EXPORTED;
 	*/
     }
+    if (usepm && (on & PM_HIDE) &&
+	(pm->node.flags & (PM_SPECIAL|PM_AUTOLOAD)) &&
+	pm->level <= locallevel) {
+#if 0
+	zwarnnam(cname, "%s: can't change parameter attribute", pname);
+	/* return NULL; */	/* this has always been a no-op */
+#else
+	zerrnam(cname, "%s: can't change parameter attribute", pname);
+	return NULL;	/* this was previously a no-op */
+#endif
+    }
 
     /*
      * A parameter will be local if
@@ -2222,6 +2230,7 @@ typeset_single(char *cname, char *pname, Param pm, int func,
      *   ii. we are creating a new local parameter
      */
     if (usepm) {
+	int flags = (on & PM_NAMEREF) ? ASSPM_NONAMEREF : 0;
 	if (OPT_MINUS(ops,'p') && on &&
 	    !((on & pm->node.flags) || ((on & PM_LOCAL) && pm->level)))
 	    return NULL;
@@ -2254,7 +2263,6 @@ typeset_single(char *cname, char *pname, Param pm, int func,
 	    return NULL;
 	}
 	if ((on & PM_UNIQUE) && !(pm->node.flags & PM_READONLY & ~off)) {
-	    Param apm;
 	    char **x;
 	    if (PM_TYPE(pm->node.flags) == PM_ARRAY) {
 		x = (*pm->gsu.a->getfn)(pm);
@@ -2265,10 +2273,10 @@ typeset_single(char *cname, char *pname, Param pm, int func,
 		    (*pm->gsu.a->setfn)(pm, x);
 		} else if (pm->ename && x)
 		    arrfixenv(pm->ename, x);
-	    } else if (PM_TYPE(pm->node.flags) == PM_SCALAR && pm->ename &&
-		       (apm =
-			(Param) paramtab->getnode(paramtab, pm->ename))) {
-		x = (*apm->gsu.a->getfn)(apm);
+	    } else if (PM_TYPE(pm->node.flags) == PM_SCALAR && pm->ename) {
+		x = *(pm->node.flags & PM_SPECIAL
+		      ? (char ***)pm->u.data
+		      : ((struct tieddata *)pm->u.data)->arrptr);
 		uniqarray(x);
 		if (x)
 		    arrfixenv(pm->node.nam, x);
@@ -2278,17 +2286,13 @@ typeset_single(char *cname, char *pname, Param pm, int func,
 	    paramtab->printnode(&pm->node, PRINT_TYPESET|PRINT_WITH_NAMESPACE);
 	    return pm;
 	}
-	if (usepm == 2)		/* do not change the PM_UNSET flag */
-	    pm->node.flags = (pm->node.flags | (on & ~PM_READONLY)) & ~off;
-	else {
-	    /*
-	     * Keep unset if using readonly in POSIX mode.
-	     */
-	    if (!(on & PM_READONLY) || !isset(POSIXBUILTINS))
-		off |= PM_UNSET;
-	    pm->node.flags = (pm->node.flags |
-			      (on & ~PM_READONLY)) & ~off;
-	}
+	/*
+	 * Keep unset if using readonly in POSIX mode unless specified otherwise.
+	 */
+	if ((usepm != 2) && !((on & PM_READONLY) && isset(POSIXBUILTINS)) &&
+	    !(pm->node.flags & PM_DECLARED))
+	    off |= PM_UNSET;
+	pm->node.flags = (pm->node.flags | (on & ~PM_READONLY)) & ~off;
 	if (on & (PM_LEFT | PM_RIGHT_B | PM_RIGHT_Z)) {
 	    if (typeset_setwidth(cname, pm, ops, on, 0))
 		return NULL;
@@ -2321,10 +2325,10 @@ typeset_single(char *cname, char *pname, Param pm, int func,
 		    DPUTS(!tdp, "BUG: no join character to update");
 	    }
 	    if (asg->value.scalar &&
-		!(pm = assignsparam(pname, ztrdup(asg->value.scalar), 0)))
+		!(pm = assignsparam(pname, ztrdup(asg->value.scalar), flags)))
 		return NULL;
 	} else if (asg->flags & ASG_ARRAY) {
-	    int flags = (asg->flags & ASG_KEY_VALUE) ? ASSPM_KEY_VALUE : 0;
+	    flags |= (asg->flags & ASG_KEY_VALUE) ? ASSPM_KEY_VALUE : 0;
 	    if (!(pm = assignaparam(pname, asg->value.array ?
 				 zlinklist2array(asg->value.array, 1) :
 				 mkarray(NULL), flags)))
@@ -2355,6 +2359,9 @@ typeset_single(char *cname, char *pname, Param pm, int func,
 	on |= ~off & (PM_READONLY|PM_EXPORTED) & pm->node.flags;
 	/* ...but turn off existing readonly so we can delete it */
 	pm->node.flags &= ~PM_READONLY;
+	/* Hack to force getsparam below to use the reference's own value */
+	if (off & PM_NAMEREF)
+	    pm->node.flags &= ~PM_NAMEREF;
 	/*
 	 * If we're just changing the type, we should keep the
 	 * variable at the current level of localness.
@@ -2368,6 +2375,12 @@ typeset_single(char *cname, char *pname, Param pm, int func,
 	 * implications.)
 	 */
 	if (!ASG_VALUEP(asg) && !((pm->node.flags|on) & (PM_ARRAY|PM_HASHED))) {
+	    /*
+	     * Relying on pname is fundamentally wrong. If the original pm was
+	     * a reference, the resolved pname may refer to a hidden parameter.
+	     * In that case, getsparam wrongly returns the value of the hiding
+	     * parameter.
+	     */
 	    asg->value.scalar = dupstring(getsparam(pname));
 	    asg->flags = 0;
 	}
@@ -2523,8 +2536,8 @@ typeset_single(char *cname, char *pname, Param pm, int func,
 	pm = createparam(pname, on & ~PM_READONLY);
 	if (!pm) {
 	    if (on & (PM_LEFT | PM_RIGHT_B | PM_RIGHT_Z |
-		      PM_INTEGER | PM_EFLOAT | PM_FFLOAT))
-		zerrnam(cname, "can't change variable attribute: %s", pname);
+		      PM_INTEGER | PM_EFLOAT | PM_FFLOAT | PM_NAMEREF))
+		zerrnam(cname, "%s: can't change parameter attribute", pname);
 	    return NULL;
 	}
 	if (on & (PM_LEFT | PM_RIGHT_B | PM_RIGHT_Z)) {
@@ -2696,14 +2709,14 @@ bin_typeset(char *name, char **argv, LinkList assigns, Options ops, int func)
 	else
 	    continue;
 	if (OPT_MINUS(ops,'n')) {
-	    if (bit & ~(PM_READONLY|PM_UPPER|PM_HIDEVAL)) {
+	    if (bit & ~(PM_READONLY|PM_UPPER|PM_HIDEVAL|PM_HIDE)) {
 		zwarnnam(name, "-%c not allowed with -n", optval);
 		/* return 1; */
 	    }
 	}
     }
     if (OPT_MINUS(ops,'n')) {
-	if ((on|off) & ~(PM_READONLY|PM_UPPER|PM_HIDEVAL)) {
+	if ((on|off) & ~(PM_READONLY|PM_UPPER|PM_HIDEVAL|PM_HIDE)) {
 	    /* zwarnnam(name, "no other attributes allowed with -n"); */
 	    return 1;
 	}
@@ -3112,42 +3125,6 @@ bin_typeset(char *name, char **argv, LinkList assigns, Options ops, int func)
 	    continue;
 	}
 
-	if (on & PM_NAMEREF) {
-	    if (asg->value.scalar &&
-		((pm = (Param)paramtab->getnode(paramtab, asg->value.scalar)) &&
-		 (pm->node.flags & PM_NAMEREF))) {
-		if (pm->node.flags & PM_SPECIAL) {
-		    zwarnnam(name, "%s: invalid reference", pm->node.nam);
-		    returnval = 1;
-		    continue;
-		}
-	    }
-	    if (hn) {
-		/* namerefs always start over fresh */
-		if (((Param)hn)->level >= locallevel ||
-		    (!(on & PM_LOCAL) && ((Param)hn)->level < locallevel)) {
-		    Param oldpm = (Param)hn;
-		    if (!asg->value.scalar &&
-			PM_TYPE(oldpm->node.flags) == PM_SCALAR &&
-			oldpm->u.str)
-			asg->value.scalar = dupstring(oldpm->u.str);
-		    /* Defer read-only error to typeset_single() */
-		    if (!(hn->flags & PM_READONLY)) {
-			unsetparam_pm(oldpm, 0, 1);
-			hn = NULL;
-		    }
-		}
-		/* Passing a NULL pm to typeset_single() makes the
-		 * nameref read-only before assignment, which breaks
-		 *   typeset -rn ref=var
-		 * so this is special-cased to permit that action
-		 * like assign-at-create for other parameter types.
-		 */
-		if (hn && !(hn->flags & PM_READONLY))
-		    hn = NULL;
-	    }
-	}
-
 	if (!typeset_single(name, asg->name, (Param)hn,
 			    func, on, off, roff, asg, NULL,
 			    ops, 0))
@@ -3166,11 +3143,11 @@ eval_autoload(Shfunc shf, char *name, Options ops, int func)
     if (!(shf->node.flags & PM_UNDEFINED))
 	return 1;
 
-    if (shf->funcdef) {
-	freeeprog(shf->funcdef);
-	shf->funcdef = &dummy_eprog;
-    }
     if (OPT_MINUS(ops,'X')) {
+	if (shf->funcdef) {
+	    freeeprog(shf->funcdef);
+	    shf->funcdef = &dummy_eprog;
+	}
 	char *fargv[3];
 	fargv[0] = quotestring(name, QT_SINGLE_OPTIONAL);
 	fargv[1] = "\"$@\"";
@@ -3296,7 +3273,7 @@ add_autoload_function(Shfunc shf, char *funcname)
         Shfunc shf2;
         Funcstack fs;
         const char *calling_f = NULL;
-        char buf[PATH_MAX+1];
+        char buf[PATH_MAX*4];
 
         /* Find calling function */
         for (fs = funcstack; fs; fs = fs->prev) {
@@ -3313,10 +3290,11 @@ add_autoload_function(Shfunc shf, char *funcname)
                     && (shf2->node.flags & PM_LOADDIR) && (shf2->node.flags & PM_ABSPATH_USED)
                     && shf2->filename)
             {
-                if (snprintf(buf, PATH_MAX, "%s/%s", shf2->filename, funcname) < PATH_MAX)
+                if (snprintf(buf, sizeof(buf), "%s/%s", shf2->filename, funcname) < sizeof(buf))
                 {
                     /* Set containing directory if the function file
                      * exists (do normal FPATH processing otherwise) */
+                    unmetafy(buf, NULL);
                     if (!access(buf, R_OK)) {
                         dircache_set(&shf->filename, NULL);
                         dircache_set(&shf->filename, shf2->filename);
@@ -3393,7 +3371,7 @@ bin_functions(char *name, char **argv, Options ops, int func)
 	(OPT_MINUS(ops,'X') && (OPT_ISSET(ops,'m') || !scriptname)) ||
 	(OPT_ISSET(ops,'c') && (OPT_ISSET(ops,'x') || OPT_ISSET(ops,'X') ||
 				OPT_ISSET(ops,'m')))) {
-	zwarnnam(name, "invalid option(s)");
+	zwarnnam(name, "bad option(s)");
 	return 1;
     }
 
@@ -3470,7 +3448,7 @@ bin_functions(char *name, char **argv, Options ops, int func)
 	 */
 	if (on || off || pflags || OPT_ISSET(ops,'X') || OPT_ISSET(ops,'u')
 	    || OPT_ISSET(ops,'U') || OPT_ISSET(ops,'w')) {
-	    zwarnnam(name, "invalid option(s)");
+	    zwarnnam(name, "bad option(s)");
 	    return 1;
 	}
 	if (!*argv) {
@@ -3838,10 +3816,9 @@ bin_unset(char *name, char **argv, Options ops, int func)
 			/* record pointer to next, since we may free this one */
 			next = (Param) pm->node.next;
 			if (pattry(pprog, pm->node.nam)) {
-			    if (!OPT_ISSET(ops,'n') &&
-				(pm->node.flags & PM_NAMEREF) && pm->u.str)
-				unsetparam(pm->u.str);
-			    else
+			    if (OPT_ISSET(ops,'n') ||
+				((pm = resolve_nameref(pm)) &&
+				 !(pm->node.flags & PM_NAMEREF)))
 				unsetparam_pm(pm, 0, 1);
 			    match++;
 			}
@@ -3891,8 +3868,7 @@ bin_unset(char *name, char **argv, Options ops, int func)
 	if (!pm)
 	    continue;
 	else if (ss) {
-	    if ((pm->node.flags & PM_NAMEREF) &&
-		(!(pm = resolve_nameref(pm)) || pm->width)) {
+	    if ((pm->node.flags & PM_NAMEREF) && !(pm = resolve_nameref(pm))) {
 		/* warning? */
 		continue;
 	    }
@@ -3934,22 +3910,11 @@ bin_unset(char *name, char **argv, Options ops, int func)
 		zerrnam(name, "%s: invalid element for unset", s);
 		returnval = 1;
 	    }
-	} else {
-	    if (!OPT_ISSET(ops,'n')) {
-		int ref = (pm->node.flags & PM_NAMEREF);
-		if (!(pm = resolve_nameref(pm)))
-		    continue;
-		if (ref && pm->level < locallevel &&
-		    !(pm->node.flags & PM_READONLY)) {
-		    /* Just mark unset, do not remove from table */
-		    stdunsetfn(pm, 0);
-		    pm->node.flags |= PM_DECLARED;
-		    continue;
-		}
-	    }
+	} else if (OPT_ISSET(ops,'n') ||
+		   ((pm = resolve_nameref(pm)) &&
+		    !(pm->node.flags & PM_NAMEREF)))
 	    if (unsetparam_pm(pm, 0, 1))
 		returnval = 1;
-	}
 	if (ss)
 	    *ss = '[';
     }
@@ -4461,7 +4426,7 @@ bin_alias(char *name, char **argv, Options ops, UNUSED(int func))
 	OPT_ISSET(ops, 's');
     if (type_opts) {
 	if (type_opts > 1) {
-	    zwarnnam(name, "illegal combination of options");
+	    zwarnnam(name, "invalid combination of options");
 	    return 1;
 	}
 	if (OPT_ISSET(ops,'g'))
@@ -4860,14 +4825,13 @@ bin_print(char *name, char **args, Options ops, int func)
 	int *widths;
 
 	if (isset(MULTIBYTE)) {
-	    int *wptr;
 
 	    /*
 	     * We need the character widths to align output in
 	     * columns.
 	     */
-	    wptr = widths = (int *) zhalloc(argc * sizeof(int));
-	    for (i = 0; i < argc && args[i]; i++, wptr++) {
+	    widths = (int *) zhalloc(argc * sizeof(int));
+	    for (i = 0; i < argc && args[i]; i++) {
 		int l = len[i], width = 0;
 		char *aptr = args[i];
 		mbstate_t mbs;
@@ -5613,7 +5577,7 @@ bin_shift(char *name, char **argv, Options ops, UNUSED(int func))
         for (; *argv; argv++)
             if ((s = getaparam(*argv))) {
                 if (arrlen_lt(s, num)) {
-		    zwarnnam(name, "shift count must be <= $#");
+		    zwarnnam(name, "shift count must be <= ${#%s}", *argv);
 		    ret++;
 		    continue;
 		}
@@ -5673,6 +5637,7 @@ bin_getopts(UNUSED(char *name), char **argv, Options ops, UNUSED(int func))
     char *optstr = unmetafy(*argv++, &lenoptstr), *var = *argv++;
     char **args = (*argv) ? argv : pparams;
     char *str, optbuf[2] = " ", *p, opch;
+    convchar_t wopch;
 
     // note that resetting + restoring OPTIND happens in doshfunc(), so using -p
     // or enabling POSIX_BUILTINS inside a function that calls getopts is not
@@ -5714,7 +5679,9 @@ bin_getopts(UNUSED(char *name), char **argv, Options ops, UNUSED(int func))
 	}
 	optcind++;
     }
-    opch = str[optcind++];
+    opch = str[optcind];
+    MB_CHARINIT();
+    optcind += MB_CHARLENCONV(str + optcind, lenstr - optcind, &wopch);
     if(str[0] == '+') {
 	optbuf[0] = '+';
 	lenoptbuf = 2;
@@ -5736,7 +5703,7 @@ bin_getopts(UNUSED(char *name), char **argv, Options ops, UNUSED(int func))
 	    zoptarg = metafy(optbuf, lenoptbuf, META_DUP);
 	} else {
 	    zwarn("bad option: %c%c",
-		  "?-+"[lenoptbuf], opch);
+		  "?-+"[lenoptbuf], wopch);
 	    zoptarg=ztrdup("");
 	}
 	return 0;
@@ -5759,7 +5726,7 @@ bin_getopts(UNUSED(char *name), char **argv, Options ops, UNUSED(int func))
 		    setsparam(var, ztrdup("?"));
 		    zoptarg = ztrdup("");
 		    zwarn("argument expected after %c%c option",
-			  "?-+"[lenoptbuf], opch);
+			  "?-+"[lenoptbuf], wopch);
 		}
 		return 0;
 	    }
@@ -5820,24 +5787,22 @@ bin_break(char *name, char **argv, UNUSED(Options ops), int func)
 	nump = 1;
     }
 
-    if (nump > 0 && (func == BIN_CONTINUE || func == BIN_BREAK) && num <= 0) {
-	zerrnam(name, "argument is not positive: %d", num);
-	return 1;
-    }
-
     switch (func) {
     case BIN_CONTINUE:
-	if (!loops) {   /* continue is only permitted in loops */
-	    zerrnam(name, "not in while, until, select, or repeat loop");
-	    return 1;
-	}
-	contflag = 1; /* FALLTHROUGH */
     case BIN_BREAK:
-	if (!loops) {   /* break is only permitted in loops */
-	    zerrnam(name, "not in while, until, select, or repeat loop");
+	num = nump ? num : 1;
+	if (num <= 0) {
+	    zerrnam(name, "argument is not positive: %d", num);
 	    return 1;
 	}
-	breaks = nump ? minimum(num,loops) : 1;
+	if (!loops) {   /* break/continue only permitted in loops */
+	    zerrnam(name, ancestor_loops
+		    ? "not in same subshell as first enclosing loop"
+		    : "not in for, while, until, select, or repeat loop");
+	    return 1;
+	}
+	contflag = func == BIN_CONTINUE;
+	breaks = minimum(num, loops);
 	break;
     case BIN_RETURN:
 	if ((isset(INTERACTIVE) && isset(SHINSTDIN))
@@ -6021,7 +5986,7 @@ zexit(int val, enum zexit_t from_where)
 	killrunjobs(from_where == ZEXIT_SIGNAL);
     }
     cleanfilelists();
-    if (isset(RCS) && interact) {
+    if (isset(RCS) && interact && !subsh) {
 	if (!nohistsave) {
 	    int writeflags = HFILE_USE_OPTIONS;
 	    if (from_where == ZEXIT_SIGNAL)
@@ -6029,7 +5994,7 @@ zexit(int val, enum zexit_t from_where)
 	    saveandpophiststack(1, writeflags);
 	    savehistfile(NULL, 1, writeflags);
 	}
-	if (islogin && !subsh) {
+	if (islogin) {
 	    sourcehome(".zlogout");
 #ifdef GLOBAL_ZLOGOUT
 	    if (isset(RCS) && isset(GLOBALRCS))
@@ -6122,6 +6087,16 @@ bin_dot(char *name, char **argv, UNUSED(Options ops), UNUSED(int func))
 		    break;
 		}
 	    }
+	    if (ret == SOURCE_NOT_FOUND) {
+		/* we have to use enam before popheap() */
+		if (isset(POSIXBUILTINS)) {
+		    /* hard error in POSIX (we'll exit later) */
+		    zerrnam(name, "%e: %s", errno, enam);
+		} else {
+		    zwarnnam(name, "%e: %s", errno, enam);
+		}
+		enam = NULL;
+	    }
 	    popheap();
 	}
     }
@@ -6130,7 +6105,7 @@ bin_dot(char *name, char **argv, UNUSED(Options ops), UNUSED(int func))
 	freearray(pparams);
 	pparams = old;
     }
-    if (ret == SOURCE_NOT_FOUND) {
+    if (ret == SOURCE_NOT_FOUND && enam) {
 	if (isset(POSIXBUILTINS)) {
 	    /* hard error in POSIX (we'll exit later) */
 	    zerrnam(name, "%e: %s", errno, enam);
@@ -6570,6 +6545,7 @@ bin_read(char *name, char **args, Options ops, UNUSED(int func))
 #endif
 	if (isatty(readfd)) {
 	    struct ttyinfo ti;
+	    memset(&ti, 0, sizeof(struct ttyinfo));
 	    fdgettyinfo(readfd, &ti);
 	    if (! resettty) {
 	      saveti = ti;
@@ -6588,8 +6564,7 @@ bin_read(char *name, char **args, Options ops, UNUSED(int func))
     if (OPT_ISSET(ops,'t')) {
 	zlong timeout = 0;
 	if (OPT_HASARG(ops,'t')) {
-	    mnumber mn = zero_mnumber;
-	    mn = matheval(OPT_ARG(ops,'t'));
+	    mnumber mn = matheval(OPT_ARG(ops,'t'));
 	    if (errflag)
 		return 1;
 	    if (mn.type == MN_FLOAT) {

@@ -186,7 +186,7 @@ cline_str(Cline l, int ins, int *csp, LinkList posl)
 
 	if ((brp = brbeg)) {
 	    for (bp = brbeg; bp; bp = bp->next) {
-		bp->curpos = (hasunqu ? bp->pos : bp->qpos);
+		bp->curpos = bp->qpos;
 		olen -= strlen(bp->str);
 	    }
 	}
@@ -195,7 +195,7 @@ cline_str(Cline l, int ins, int *csp, LinkList posl)
 		olen -= strlen(bp->str);
 
 	    for (bp = brend; bp; bp = bp->next)
-		bp->curpos = olen - (hasunqu ? bp->pos : bp->qpos);
+		bp->curpos = olen - bp->qpos;
 	}
 	while (brp && !brp->curpos) {
 	    inststrlen(brp->str, 1, -1);
@@ -588,9 +588,7 @@ instmatch(Cmatch m, int *scs)
 
     /* Ignored prefix. */
     if (m->ipre) {
-	char *p = m->ipre + (menuacc ? m->qipl : 0);
-
-	inststrlen(p, 1, (l = strlen(p)));
+	inststrlen(m->ipre, 1, (l = strlen(m->ipre)));
 	r += l;
     }
     /* -P prefix. */
@@ -965,10 +963,9 @@ do_single(Cmatch m)
     int l, sr = 0, scs;
     int havesuff = 0;
     int partest = (m->ripre || ((m->flags & CMF_ISPAR) && parpre));
-    char *str = m->orig, *ppre = m->ppre, *psuf = m->psuf, *prpre = m->prpre;
+    char *str = m->orig, *psuf = m->psuf, *prpre = m->prpre;
 
     if (!prpre) prpre = "";
-    if (!ppre) ppre = "";
     if (!psuf) psuf = "";
 
     fixsuffix();
@@ -1085,7 +1082,7 @@ do_single(Cmatch m)
 			} else
 			    n = p + 1;
 
-			if ((pm = (Param) paramtab->getnode(paramtab, n)) &&
+			if ((pm = (Param) realparamtab->getnode(realparamtab, n)) &&
 			    PM_TYPE(pm->node.flags) != PM_SCALAR)
 			    tryit = 0;
 		    }
@@ -1138,7 +1135,6 @@ do_single(Cmatch m)
 	    /*{{*/
 	    /* Otherwise, add a `,' suffix, and let `}' remove it. */
 	    zlemetacs = scs;
-	    havesuff = 1;
 	    inststrlen(",", 1, 1);
 	    minfo.insc++;
 	    makesuffix(1);
@@ -1774,8 +1770,6 @@ calclist(int showall)
                                  width < zterm_columns && nth < g->dcount;
                                  nth++, tline++) {
 
-                                m = *p;
-
                                 if (tline == tlines) {
                                     tcol++;
                                     tline = 0;
@@ -2125,7 +2119,7 @@ printlist(int over, CLPrintFunc printm, int showall)
 		q = p;
 		while (n && i--) {
 		    wid = (g->widths ? g->widths[mc] : g->width);
-		    if (!(m = *q)) {
+		    if (!*q) {
 			printm(g, NULL, mc, ml, (!i), wid);
 			break;
 		    }

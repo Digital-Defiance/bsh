@@ -83,7 +83,7 @@ mod_export int menuacc;
 /* Brace insertion stuff. */
 
 /**/
-int hasunqu, useqbr, brpcs, brscs;
+int useqbr, brpcs, brscs;
 
 /* Flags saying in what kind of string we are. */
 
@@ -307,7 +307,6 @@ do_completion(UNUSED(Hookdef dummy), Compldat dat)
     *compqstack = (instring == QT_NONE) ? QT_BACKSLASH : (char)instring;
     compqstack[1] = '\0';
 
-    hasunqu = 0;
     useline = (wouldinstab ? -1 : (lst != COMP_LIST_COMPLETE));
     useexact = isset(RECEXACT);
     zsfree(compexactstr);
@@ -1176,7 +1175,7 @@ check_param(char *s, int set, int test)
     if (found &&
 	p[1] != Inpar && p[1] != Inbrack && p[1] != Snull) {
 	/* This is a parameter expression, not $(...), $[...], $'...'. */
-	char *b = p + 1, *e = b, *ie;
+	char *b = p + 1, *e, *ie;
 	int br = 1, nest = 0;
 
 	if (*b == Inbrace) {
@@ -1719,7 +1718,7 @@ set_comp_sep(void)
 	return 1;
     owb = offs;
     offs = soffs;
-    if ((p = check_param(ns, 0, 1))) {
+    if (check_param(ns, 0, 1)) {
 	for (p = ns; *p; p++)
 	    if (*p == Dnull)
 		*p = '"';
@@ -1938,15 +1937,6 @@ set_comp_sep(void)
     inbackt = oib;
 
     return 0;
-}
-
-/* This stores the strings from the list in an array. */
-
-/**/
-mod_export void
-set_list_array(char *name, LinkList l)
-{
-    setaparam(name, zlinklist2array(l, 1));
 }
 
 /* Get the words from a variable or a (list of words). */
@@ -3288,7 +3278,7 @@ makearray(LinkList l, int type, int flags, int *np, int *nlp, int *llp)
 		if ((*ap)->flags & (CMF_NOLIST | CMF_MULT))
 		    nl++;
 	    }
-	/* used -O nosort or -V, don't sort */
+	/* used -o nosort or -V, don't sort */
 	} else {
 	    /* didn't use -1 or -2, so remove all duplicates (efficient) */
 	    if (!(flags & CGF_UNIQALL) && !(flags & CGF_UNIQCON)) {
@@ -3309,12 +3299,14 @@ makearray(LinkList l, int type, int flags, int *np, int *nlp, int *llp)
 		    } else if (!ap[0]->disp) {
 			/* Mark those, that would show the same string in the list. */
 			for (dup = 0; bp[0] && !(bp[0])->disp &&
-				 !strcmp((*ap)->str, (bp[0])->str); bp = ++sp) {
+				 !strcmp((*ap)->str, (bp[0])->str); bp = ++asp) {
 			    (bp[0])->flags |= CMF_MULT;
 			    dup = 1;
 			}
-			if (dup)
+			if (dup) {
 			    (*ap)->flags |= CMF_FMULT;
+			    asp--;
+			}
 		    }
 		}
 		if (del) {

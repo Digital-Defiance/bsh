@@ -253,23 +253,23 @@
 F:Some reserved tokens are handled in alias expansion
 
  for mode in ksh bash bsh; do
-   $ZTST_testdir/../Src/bsh --emulate $mode -f -c 'emulate'
+   $ZTST_bsh --emulate $mode -f -c 'emulate'
  done
 0:--emulate option
 >ksh
 >sh
 >bsh
 
- $ZTST_testdir/../Src/bsh -f --emulate sh
+ $ZTST_bsh -f --emulate sh
 1:--emulate must be first
 *?*: --emulate: must precede other options
 
- $ZTST_testdir/../Src/bsh --emulate
+ $ZTST_bsh --emulate
 1:--emulate needs an argument
 *?*: --emulate: argument required
 
  for opt in shwordsplit noshwordsplit; do
-   $ZTST_testdir/../Src/bsh --emulate sh -f -o $opt -c '
+   $ZTST_bsh --emulate sh -f -o $opt -c '
      [[ -o shwordsplit ]] && echo yes || echo no
    '
  done

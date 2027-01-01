@@ -549,6 +549,11 @@ or, if your $VISUAL and $EDITOR environment variables vary,
 to your .bshrc file.  These snippets are compatible with previous
 versions of the shell.
 
+If you use "vi" mode, the line editor's new support for changing the shape
+of the terminal cursor is enabled by default. To disable this use:
+
+    zle_cursorform=(none)
+
 Restricted mode has been removed.  This was associated with the option
 RESTRICTED (-r).  This was an outdated way to restrict what users may do and
 was very difficult to apply safely.  Furthermore, modern systems have better,
@@ -598,6 +603,13 @@ consistent and better aligned with the POSIX-2017 specification of
       setopt ERR_RETURN
       f() { { false; echo "This is printed only since 5.10." } || true }
       if f; then true; fi
+
+The vcs_info git back-end now respects the get-unapplied style as
+documented.  As a result it may omit information it previously showed
+during rebase and cherry-pick operations.  The previous behaviour can be
+restored by setting the style as follows:
+
+  zstyle ':vcs_info:git*:*:*' get-unapplied true
 
 PCRE support is now PCRE2.
 
@@ -656,6 +668,42 @@ as potential options during parsing when the POSIX_BUILTINS option is
 enabled.  Additionally, as a consequence of learning the related -p
 option, an opt spec beginning with a hyphen must be guarded by - or --.
 (Note that the effect of a hyphen in the opt spec is unspecified.)
+
+The bsh/zutil module's zformat builtin now interprets the sequences %%
+and %) differently.  Previously they were implemented via implicit
+specs, which could lead to unexpected behaviour in some (uncommon)
+circumstances.
+
+Local parameters are no longer converted to named directories.  For
+example, the following now emits an error (assuming there is no other
+candidate for ~b):
+
+  () { local b=/bin; cd ~b }
+
+Completion utility functions like _description now escape '%' characters
+in most format specs by default, eliminating the need for function
+authors to manually escape them in _arguments optarg descriptions, etc.
+'%' characters output by some third-party functions may appear doubled
+until they're updated to account for this.
+
+Previously, the (w) subscript flag coerced an out-of-range index to the
+nearest in-range one.  (e.g., given x='a b c', $x[(w)4] expanded to c.)
+This has been changed so that an out-of-range index now yields an empty
+string, as in other subscripting cases.
+
+Assignment and expansion via ${name=word}, ${name:=word}, and
+${name::=word} now respect parameter attributes (e.g. `typeset -u`) and
+generally behave more consistently, especially when name contains a
+subscript.
+
+The behaviour of the is-at-least function has been improved. Notably,
+`is-at-least 5.9.0.3 5.9` now correctly returns false.  Also, segments
+containing non-digit characters are now compared numerically instead of
+lexicographically if possible.
+
+The completion helper _message now has more regular option parsing.  As
+a consequence it is always necessary to guard a message beginning with a
+hyphen by - or --.
 
 ## Incompatibilities between 5.8.1 and 5.9
 

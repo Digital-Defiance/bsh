@@ -242,7 +242,7 @@ stringsubst(LinkList list, LinkNode node, int pf_flags, int *ret_flags,
     char *str  = str3, c;
 
     while (!errflag && (c = *str)) {
-	if (((c = *str) == Inang || c == OutangProc ||
+	if ((c == Inang || c == OutangProc ||
 	     (str == str3 && c == Equals))
 	    && str[1] == Inpar) {
 	    char *subst, *rest, *snew, *sptr;
@@ -1494,6 +1494,8 @@ substevalchar(char *ptr)
     int saved_errflag = errflag;
 
     errflag = 0;
+    ptr = dupstring(ptr);
+    untokenize(ptr);
     ires = mathevali(ptr);
 
     if (errflag) {  /* not a valid numerical expression */
@@ -2116,7 +2118,7 @@ paramsubst(LinkList l, LinkNode n, char **str, int qt, int pf_flags,
 	 * handle this with the ^, =, ~ stuff, below.
 	 */
 	if ((c = *s) == '!' && s[1] != Outbrace && EMULATION(EMULATE_KSH)) {
-	    hkeys = SCANPM_WANTKEYS|SCANPM_NONAMEREF;
+	    hkeys = SCANPM_WANTKEYS;
 	    s++;
 	    /* There's a slew of other special bash meanings of parameter
 	     * references that start with "!":
@@ -2348,7 +2350,6 @@ paramsubst(LinkList l, LinkNode n, char **str, int qt, int pf_flags,
 			postmul = untok_and_escape(s + arglen, escapes,
 						   tok_arg);
 		    *t = sav;
-		    sav = *s;
 		    s = t + arglen;
 		    /* again, continue only if another start delimiter */
 		    if (memcmp(del0, s, dellen)) {
@@ -2393,7 +2394,7 @@ paramsubst(LinkList l, LinkNode n, char **str, int qt, int pf_flags,
 		    hkeys = SCANPM_WANTKEYS;
 		    break;
 		case 'v':
-		    if (hvals & ~SCANPM_WANTVALS)
+		    if (hkeys & ~SCANPM_WANTKEYS)
 			goto flagerr;
 		    hvals = SCANPM_WANTVALS;
 		    break;
@@ -3247,6 +3248,8 @@ paramsubst(LinkList l, LinkNode n, char **str, int qt, int pf_flags,
 	    if (vunset) {
 		char sav = *idend;
 		int l, split_flags;
+		int assign_flags = ASSPM_WARN |
+		    (hkeys & SCANPM_NONAMEREF ? ASSPM_NONAMEREF : 0);
 
 		*idend = '\0';
 		val = dupstring(s);
@@ -3301,13 +3304,35 @@ paramsubst(LinkList l, LinkNode n, char **str, int qt, int pf_flags,
 			Param pm = sethparam(idbeg, a);
 			if (pm)
 			    aval = paramvalarr(pm->gsu.h->getfn(pm), hkeys|hvals);
-		    } else
-			setaparam(idbeg, a);
+		    } else {
+			Param pm = assignaparam(idbeg, a, assign_flags);
+			if (pm) {
+			    struct value vbuf = { 0 };
+			    char *p = idbeg;
+			    Value v = getvalue(&vbuf, &p, 1);
+			    if (v) {
+				aval = getarrvalue(v);
+			    }
+			}
+		    }
 		    isarr = 1;
 		    arrasg = 0;
 		} else {
 		    untokenize(val);
-		    setsparam(idbeg, ztrdup(val));
+		    Param pm = assignsparam(idbeg, ztrdup(val), assign_flags);
+		    if (pm) {
+			/* this check isn't needed for correctness, but array values
+			 * aren't affected by SUBST flags anyway */
+			if ((PM_TYPE(pm->node.flags) & (PM_HASHED|PM_ARRAY)) == 0) {
+			    struct value vbuf = { 0 };
+			    char *p = idbeg;
+			    Value v = getvalue(&vbuf, &p, 1);
+			    if (v) {
+				v->valflags = VALFLAG_SUBST;
+				val = ztrdup(getstrvalue(v));
+			    }
+			}
+		    }
 		}
 		*idend = sav;
 		copied = 1;
@@ -3381,7 +3406,7 @@ paramsubst(LinkList l, LinkNode n, char **str, int qt, int pf_flags,
 		    if (haserr)
 			shtokenize(s);
 		} else if (haserr || errflag) {
-		    zerr("parse error in ${...%c...} substitution", s[-1]);
+		    zerr("parse error in ${...%c...} substitution", s[-1] == Pound ? '#' : s[-1]);
 		    return NULL;
 		}
 	    }
@@ -3844,7 +3869,7 @@ colonsubscript:
      */
     if (getlen) {
 	long len = 0;
-	char buf[14];
+	char buf[DIGBUFSIZE];
 
 	if (isarr) {
 	    char **ctr;
@@ -4060,13 +4085,16 @@ colonsubscript:
 
 	    if (quotemod > 0) {
 		if (quotetype == QT_QUOTEDZPUTS) {
-		    for (; *ap; ap++)
+		    for (; *ap; ap++) {
+			untokenize(*ap);
 			*ap = quotedzputs(*ap, NULL);
+		    }
 		} else if (quotetype > QT_BACKSLASH) {
 		    int sl;
 		    char *tmp;
 
 		    for (; *ap; ap++) {
+			untokenize(*ap);
 			tmp = quotestring(*ap, quotetype);
 			sl = strlen(tmp);
 			*ap = (char *) zhalloc(pre + sl + post + 1);
@@ -4106,10 +4134,12 @@ colonsubscript:
 		val = dupstring(val), copied = 1;
 	    if (quotemod > 0) {
 		if (quotetype == QT_QUOTEDZPUTS) {
+		    untokenize(val);
 		    val = quotedzputs(val, NULL);
 		} else if (quotetype > QT_BACKSLASH) {
 		    int sl;
 		    char *tmp;
+		    untokenize(val);
 		    tmp = quotestring(val, quotetype);
 		    sl = strlen(tmp);
 		    val = (char *) zhalloc(pre + sl + post + 1);
@@ -4728,7 +4758,6 @@ modify(char **str, char **ptr, int inbrace)
 		    *e = '\0';
 		    if (c != 'l' && c != 'u')
 			copy = dupstring(tt);
-		    *e = tc;
 		    switch (c) {
                     case 'a':
 			chabspath(&copy);
@@ -4795,6 +4824,7 @@ modify(char **str, char **ptr, int inbrace)
 			copy = xsymlink(copy, 1);
 			break;
 		    }
+		    *e = tc;
 		    tc = *tt;
 		    *tt = '\0';
 		    nl = al + strlen(t) + strlen(copy);

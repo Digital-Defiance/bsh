@@ -11,7 +11,7 @@
   print $LINENO + $functrace + ${funcsourcetrace}
   ' >sourcedfile
   print -r -- 'print Started functrace.bsh
-  module_path=(./Modules)
+  module_path=(' ${(q)module_path} ')
   print $LINENO + $functrace + ${funcsourcetrace}
   :
   fn() {
@@ -32,7 +32,7 @@
   autofn
   autofn
   . ./sourcedfile' >functrace.bsh
-  $ZTST_testdir/../Src/bsh +Z -f ./functrace.bsh
+  $ZTST_bsh +Z -f ./functrace.bsh
 0q:Function tracing
 >Started functrace.bsh
 >3 + +
@@ -45,7 +45,7 @@
 >In sourced file
 >2 + ./functrace.bsh:22 + ./sourcedfile:0
 
-  print -r -- 'module_path=(./Modules)
+  print -r -- 'module_path=(' ${(q)module_path} ')
   debug_hook() { print $funcfiletrace[1] $functrace[1]; }
   set -o DEBUG_BEFORE_CMD
   trap "debug_hook" DEBUG
@@ -59,7 +59,7 @@
   eval "x=6
   y=7"
   z=8' >rocky3.bsh
-  $ZTST_testdir/../Src/bsh +Z -f ./rocky3.bsh
+  $ZTST_bsh +Z -f ./rocky3.bsh
 0:Eval tracing
 >./rocky3.bsh:5 ./rocky3.bsh:5
 >./rocky3.bsh:10 ./rocky3.bsh:10
@@ -91,6 +91,29 @@
 0:$functions can be appended to twice
 >foo
 >bar
+
+ functions[f]='print 出'; f
+0:non-ASCII character in an assignment to the functions array
+>出
+
+  for 1 in hash_cmds no_hash_cmds; do
+    (
+      setopt no_hash_list_all $1
+      : > ls
+      chmod +x ls
+      rm=$commands[rm]
+      path=( $PWD )
+      rehash
+      a=$commands[ls]
+      $rm ls
+      b=$commands[ls]
+      [[ $a == $b ]]
+      print -r - $? $a:$b
+    )
+  done
+-:workers/54617: $commands look-up with no_hash_list_all
+*>0 */ls:*/ls
+*>1 */ls:
 
 %clean
 

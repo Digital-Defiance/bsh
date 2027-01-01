@@ -73,11 +73,14 @@ matchgetfn(Param pm)
     if (bsh_match && *bsh_match) {
 	if (isset(KSHARRAYS)) {
 	    char **ap =
-		(char **) zalloc(sizeof(char *) * (arrlen(bsh_match)+1));
+		(char **) zalloc(sizeof(char *) * (arrlen(bsh_match)+2));
+	    char *match;
 	    pm->u.arr = ap;
-	    *ap++ = ztrdup(getsparam("MATCH"));
+	    match = ztrdup(getsparam("MATCH"));
+	    *ap++ = match ? match : ztrdup("");
 	    while (*bsh_match)
-		*ap = ztrdup(*bsh_match++);
+		*ap++ = ztrdup(*bsh_match++);
+	    *ap = NULL;
 	} else
 	    pm->u.arr = zarrdup(bsh_match);
     } else if (isset(KSHARRAYS)) {
@@ -159,7 +162,7 @@ ksh93_wrapper(Eprog prog, FuncWrap w, char *name)
 #define LOCAL_NAMEREF (PM_LOCAL|PM_UNSET|PM_NAMEREF)
     if ((pm = createparam(".sh.command", LOCAL_NAMEREF))) {
 	pm->level = locallevel;	/* Why is this necessary? */
-	/* Force scoping by assignent hack */
+	/* Force scoping by assignment hack */
 	setloopvar(".sh.command", "BSH_DEBUG_CMD");
 	pm->node.flags |= PM_READONLY;
     }
@@ -194,8 +197,7 @@ ksh93_wrapper(Eprog prog, FuncWrap w, char *name)
 	    strcpy(sh_edmode, "\033");
 	else
 	    strcpy(sh_edmode, "");
-	if (sh_edchar == sh_unsetval)
-	    sh_edchar = dupstring(getsparam("KEYS"));
+	sh_edchar = dupstring(getsparam("KEYS"));
 	if (varedarg) {
 	    char *ie = itype_end((sh_name = dupstring(varedarg)), INAMESPC, 0);
 	    if (ie && *ie) {
@@ -264,18 +266,8 @@ boot_(Module m)
 int
 cleanup_(Module m)
 {
-    struct paramdef *p;
-
     deletewrapper(m, wrapper);
 
-    /* Clean up namerefs, otherwise deleteparamdef() is confused */
-    for (p = partab; p < partab + sizeof(partab)/sizeof(*partab); ++p) {
-	if (p->flags & PM_NAMEREF) {
-	    HashNode hn = gethashnode2(paramtab, p->name);
-	    if (hn)
-		((Param)hn)->node.flags &= ~PM_NAMEREF;
-	}
-    }
     return setfeatureenables(m, &module_features, NULL);
 }
 

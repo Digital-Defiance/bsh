@@ -82,10 +82,6 @@ union zftp_sockaddr {
 #endif
 };
 
-#ifdef USE_LOCAL_H_ERRNO
-int h_errno;
-#endif
-
 /*
  * For FTP block mode
  *
@@ -119,8 +115,8 @@ struct zfheader {
 enum {
     ZFHD_MARK = 16,		/* restart marker */
     ZFHD_ERRS = 32,		/* suspected errors in block */
-    ZFHD_EOFB = 64,		/* block is end of record */
-    ZFHD_EORB = 128		/* block is end of file */
+    ZFHD_EOFB = 64,		/* block is end of file */
+    ZFHD_EORB = 128		/* block is end of record */
 };
 
 typedef int (*readwrite_t)(int, char *, off_t, int);
@@ -462,7 +458,7 @@ zfunpipe(void)
 }
 
 /*
- * Same as movefd(), but don't mark the fd in the bsh tables,
+ * Same as movefd(), but mark the fd as FDT_MODULE in the bsh tables,
  * because we only want it closed by zftp.  However, we still
  * need to shift the fd's out of the way of the user-visible 0-9.
  */
@@ -477,9 +473,10 @@ zfmovefd(int fd)
 #else
 	int fe = zfmovefd(dup(fd));
 #endif
-	close(fd);
+	zclose(fd);
 	fd = fe;
     }
+    addmodulefd(fd, FDT_MODULE);
     return fd;
 }
 
@@ -496,7 +493,7 @@ zfsetparam(char *name, void *val, int flags)
     Param pm = NULL;
     int type = (flags & ZFPM_INTEGER) ? PM_INTEGER : PM_SCALAR;
 
-    if (!(pm = (Param) paramtab->getnode(paramtab, name))
+    if (!(pm = (Param) realparamtab->getnode2(realparamtab, name))
 	|| (pm->node.flags & PM_UNSET)) {
 	/*
 	 * just make it readonly when creating, in case user
@@ -530,7 +527,7 @@ zfunsetparam(char *name)
 {
     Param pm;
 
-    if ((pm = (Param) paramtab->getnode(paramtab, name))) {
+    if ((pm = (Param) realparamtab->getnode2(realparamtab, name))) {
 	pm->node.flags &= ~PM_READONLY;
 	unsetparam_pm(pm, 0, 1);
     }
@@ -1044,7 +1041,7 @@ zfclosedata(void)
 {
     if (zfsess->dfd == -1)
 	return;
-    close(zfsess->dfd);
+    zclose(zfsess->dfd);
     zfsess->dfd = -1;
 }
 
@@ -2038,7 +2035,7 @@ zfgetinfo(char *prompt, int noecho)
     }
 
     if (fgets(instr, 256, stdin) == NULL)
-	instr[len = 0] = '\0';
+	instr[0] = '\0';
     else if (instr[len = strlen(instr)-1] == '\n')
 	instr[len] = '\0';
 
@@ -2102,7 +2099,7 @@ zftp_params(UNUSED(char *name), char **args, UNUSED(int flags))
 	/* maybe user CTRL-c'd in the middle somewhere */
 	for (aptr = newarr; *aptr; aptr++)
 	    zsfree(*aptr);
-	zfree(newarr, len+1);
+	zfree(newarr, (len+1)*sizeof(char *));
 	return 1;
     }
     if (zfsess->userparams)
@@ -2191,7 +2188,7 @@ zftp_login(char *name, char **args, UNUSED(int flags))
 	int cnt;
 	for (cnt = 0; *args; args++)
 	    cnt++;
-	zwarnnam(name, "warning: %d command arguments not used\n", cnt);
+	zwarnnam(name, "warning: %d command arguments not used", cnt);
     }
     zfstatusp[zfsessno] |= ZFST_LOGI;
     zfsetparam("ZFTP_USER", ztrdup(user), ZFPM_READONLY);
@@ -2480,7 +2477,7 @@ zftp_mode(char *name, char **args, UNUSED(int flags))
     cmd[5] = (char) nt;
     if (zfsendcmd(cmd) > 2)
 	return 1;
-    zfstatusp[zfsessno] &= ZFST_MMSK;
+    zfstatusp[zfsessno] &= ~ZFST_MMSK;
     zfstatusp[zfsessno] |= (nt == 'S') ? ZFST_STRE : ZFST_BLOC;
     zfsetparam("ZFTP_MODE", ztrdup(str), ZFPM_READONLY);
     return 0;
@@ -2563,7 +2560,7 @@ zftp_getput(char *name, char **args, int flags)
     for (; *args; args++) {
 	char *ln, *rest = NULL;
 	off_t startat = 0;
-	if (progress && (shfunc = getshfunc("zftp_progress"))) {
+	if (progress && getshfunc("zftp_progress")) {
 	    off_t sz = -1;
 	    /*
 	     * This calls the SIZE command to get the size for remote
@@ -2875,10 +2872,10 @@ freesession(Zftp_session sptr)
 {
     char **ps, **pd;
     zsfree(sptr->name);
-    for (ps = zfparams, pd = zfsess->params; *ps; ps++, pd++)
+    for (ps = zfparams, pd = sptr->params; *ps; ps++, pd++)
 	if (*pd)
 	    zsfree(*pd);
-    zfree(zfsess->params, sizeof(zfparams));
+    zfree(sptr->params, sizeof(zfparams));
     if (sptr->userparams)
 	freearray(sptr->userparams);
     zfree(sptr, sizeof(struct zftp_session));
@@ -3097,8 +3094,13 @@ bin_zftp(char *name, char **args, UNUSED(Options ops), UNUSED(int func))
 		break;
 
 	    default:
-		zwarnnam(name, "preference %c not recognized", *ptr);
-		break;
+		{
+		    int sz;
+		    convchar_t p = unmeta_one(ptr, &sz);
+		    ptr += sz - 1;
+		    zwarnnam(name, "preference %c not recognized", p);
+		    break;
+		}
 	    }
 	}
     }

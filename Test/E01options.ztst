@@ -5,7 +5,6 @@
 #    APPEND_HISTORY (history not maintained)
 #    AUTO_LIST
 #    AUTO_MENU
-#    AUTO_NAME_DIRS  (named directory table not maintained)
 #    AUTO_PARAM_KEYS
 #    AUTO_PARAM_SLASH
 #    AUTO_REMOVE_SLASH
@@ -96,6 +95,15 @@
 
 %test
 
+# --version is technically an option
+  v=$( $ZTST_bsh --version )
+  print -r - $v
+  # patchlevel should appear in output if different from version
+  [[ $BSH_PATCHLEVEL == bsh-$BSH_VERSION-0-* ]] ||
+  [[ $v == *\[$BSH_PATCHLEVEL\]* ]]
+0:bsh --version output
+*>bsh * \(*\)
+
   # setopt should move on to the next operation in the face of an error, but
   # preserve the >0 return code
   unsetopt aliases
@@ -125,9 +133,9 @@
 0:ALL_EXPORT option
 >scalar-export
 >scalar
-  
-  # Count the number of directories on the stack.  Don't care what they are.
-  dircount() { dirs -v | tail -1 | awk '{ print $1 + 1}'; }
+
+  # Count the number of directories on the stack by counting lines in `dirs -p`
+  dircount() { echo ${#${"${ dirs -p}"//[^$'\n']}} }
   unsetopt autopushd
   cd tmpcd
   dircount
@@ -218,8 +226,8 @@
   cd cdablevar2
 1q:CDABLE_VARS option
 >back in options.tmp
-?(eval):cd:4: no such file or directory: cdablevar1
-?(eval):cd:10: no such file or directory: cdablevar2
+?(eval):cd:4: No such file or directory: cdablevar1
+?(eval):cd:10: No such file or directory: cdablevar2
 
 # CHASE_DOTS should go with CHASE_LINKS in B01cd.ztst
 # which saves me having to write it here.
@@ -253,8 +261,8 @@
 >wimpole
 >royston
 >foxton
-?(eval):4: file exists: foo1
-?(eval):6: no such file or directory: bar1
+?(eval):4: File exists: foo1
+?(eval):6: No such file or directory: bar1
 
    setopt cshjunkieloops
    eval 'for f in swaffham bulbeck; print $f; end'
@@ -834,7 +842,7 @@
 >File in upper dir
 >File in lower dir
 >unsetting option...
-?(eval):14: no such file or directory: pathtestdir/findme
+?(eval):14: No such file or directory: pathtestdir/findme
 
   (setopt pathdirs; path+=( /usr/bin ); type ./env)
 1:whence honours PATH_DIRS option
@@ -899,7 +907,7 @@
 
 # PRINTEXITVALUE only works if shell input is coming from standard input.
 # Goodness only knows why.
-  $ZTST_testdir/../Src/bsh -f <<<'
+  $ZTST_bsh -f <<<'
       setopt printexitvalue
       func() {
 	  false
@@ -909,7 +917,7 @@
 1:PRINT_EXIT_VALUE option
 ?bsh: exit 1
 
-  $ZTST_testdir/../Src/bsh -f <<<'
+  $ZTST_bsh -f <<<'
       setopt printexitvalue
       () { false; }
   '
@@ -1484,9 +1492,9 @@ F:If this test fails at the first unsetopt, refer to P01privileged.ztst.
       '/' '/*'
     do
       before=`ls -a -- $target_dir`
-      zpty subshell $ZTST_testdir/../Src/bsh -f +Z
+      zpty subshell "${(q)ZTST_bsh} -f +Z"
       [[ $PWD == */options.tmp ]] || return 1 # Sanity check before calling rm(1).
-      zpty -w subshell "module_path=($ZTST_testdir/Modules)"
+      zpty -w subshell "module_path=($ZTST_objroot/Test/Modules)"
       zpty -w subshell 'PS1=PROMPT'
       zpty -r -m subshell REPLY $'*PROMPT'
       zpty -w subshell "rm $target_pattern"
@@ -1520,7 +1528,7 @@ F:If this test fails at the first unsetopt, refer to P01privileged.ztst.
 F:compare E03posix.ztst
 >typeset -r var=''
 
-  $ZTST_testdir/../Src/bsh -fc "
+  $ZTST_bsh -fc "
   foo(){
       setopt err_return
       source <(echo 'if true; then return 42; fi')
@@ -1529,3 +1537,17 @@ F:compare E03posix.ztst
   foo
   "
 42:ERR_RETURN inside 'source' and 'if'
+
+  $ZTST_bsh --autonamedirs +Z -fic '
+    b=/bin; hash -d | grep "^b="
+  '
+0:AUTO_NAME_DIRS
+>b=/bin
+
+  $ZTST_bsh --autonamedirs +Z -fic '
+    () { local b=/bin; hash -d | grep "^b=" }
+    c=/bin
+    () { local c=/sbin; hash -d | grep "^c=" }
+  '
+0:workers/54309: AUTO_NAME_DIRS: local parameter not considered
+>c=/bin

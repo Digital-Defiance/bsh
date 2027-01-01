@@ -324,7 +324,10 @@ handle_sub(int job, int fg)
 		deletejob(jn, 1);
 	    }
 	}
-	curjob = jn - jobtab;
+	if (fg)
+	    /* don't change curjob if we got here from a signal handler, the superjob
+	     * might not be the current job at all then */
+	    curjob = jn - jobtab;
     } else if (sj->stat & STAT_STOPPED) {
 	struct process *p;
 
@@ -523,6 +526,10 @@ update_job(Job jn)
 		 * fg/bg is the superjob) a SIGCONT if we need it.
 		 */
 		sjn->stat |= STAT_CHANGED | STAT_STOPPED;
+		if (!(sjn->stat & STAT_DONE)) {
+		    prevjob = curjob;
+		    curjob = i;
+		}
 		if (isset(NOTIFY) && (sjn->stat & STAT_LOCKED) &&
 		    !(sjn->stat & STAT_NOPRINT)) {
 		    /*
@@ -701,13 +708,15 @@ setprevjob(void)
 
     for (i = maxjob; i; i--)
 	if ((jobtab[i].stat & STAT_INUSE) && (jobtab[i].stat & STAT_STOPPED) &&
-	    !(jobtab[i].stat & STAT_SUBJOB) && i != curjob && i != thisjob) {
+	    !(jobtab[i].stat & (STAT_SUBJOB | STAT_NOPRINT)) &&
+	    i != curjob && i != thisjob) {
 	    prevjob = i;
 	    return;
 	}
 
     for (i = maxjob; i; i--)
-	if ((jobtab[i].stat & STAT_INUSE) && !(jobtab[i].stat & STAT_SUBJOB) &&
+	if ((jobtab[i].stat & STAT_INUSE) &&
+	    !(jobtab[i].stat & (STAT_SUBJOB | STAT_NOPRINT)) &&
 	    i != curjob && i != thisjob) {
 	    prevjob = i;
 	    return;
@@ -1626,7 +1635,7 @@ havefiles(void)
 
     for (i = 1; i <= maxjob; i++)
 	if (jobtab[i].stat && jobtab[i].filelist &&
-	    peekfirst(jobtab[i].filelist)) {
+	    nonempty(jobtab[i].filelist)) {
 	    return 1;
 	}
     return 0;
@@ -1914,21 +1923,19 @@ spawnjob(void)
     Process pn;
 
     DPUTS(thisjob == -1, "No valid job in spawnjob.");
-    /* if we are not in a subshell */
-    if (!subsh) {
-	if (curjob == -1 || !(jobtab[curjob].stat & STAT_STOPPED)) {
-	    curjob = thisjob;
-	    setprevjob();
-	} else if (prevjob == -1 || !(jobtab[prevjob].stat & STAT_STOPPED))
-	    prevjob = thisjob;
-	if (jobbing && jobtab[thisjob].procs) {
-	    FILE *fout = shout ? shout : stdout;
-	    fprintf(fout, "[%d]", thisjob);
-	    for (pn = jobtab[thisjob].procs; pn; pn = pn->next)
-		fprintf(fout, " %ld", (long) pn->pid);
-	    fprintf(fout, "\n");
-	    fflush(fout);
-	}
+    if (curjob == -1 || !(jobtab[curjob].stat & STAT_STOPPED)) {
+	curjob = thisjob;
+	setprevjob();
+    } else if (prevjob == -1 || !(jobtab[prevjob].stat & STAT_STOPPED))
+	prevjob = thisjob;
+
+    if (!subsh && jobbing && jobtab[thisjob].procs) {
+	FILE *fout = shout ? shout : stdout;
+	fprintf(fout, "[%d]", thisjob);
+	for (pn = jobtab[thisjob].procs; pn; pn = pn->next)
+	    fprintf(fout, " %ld", (long) pn->pid);
+	fprintf(fout, "\n");
+	fflush(fout);
     }
     if (!hasprocs(thisjob))
 	deletejob(jobtab + thisjob, 0);
@@ -2093,7 +2100,7 @@ getjob(const char *s, const char *prog)
     if (*s == '%' || *s == '+' || !*s) {
 	if (curjob == -1) {
 	    if (prog && !isset(POSIXBUILTINS))
-		zwarnnam(prog, "no current job");
+		zwarnnam(prog, "%%%c: no such job", *s ? *s : '%');
 	    returnval = -1;
 	    goto done;
 	}
@@ -2104,7 +2111,7 @@ getjob(const char *s, const char *prog)
     if (*s == '-') {
 	if (prevjob == -1) {
 	    if (prog && !isset(POSIXBUILTINS))
-		zwarnnam(prog, "no previous job");
+		zwarnnam(prog, "%%-: no such job");
 	    returnval = -1;
 	    goto done;
 	}
@@ -2439,6 +2446,12 @@ int
 bin_fg(char *name, char **argv, Options ops, int func)
 {
     int job, lng, firstjob = -1, retval = 0, ofunc = func;
+    int disown_all = (func == BIN_DISOWN && OPT_ISSET(ops, 'a'));
+
+    if (disown_all && *argv) {
+	zwarnnam(name, "argument not meaningful with -a: %s", *argv);
+	return 1;
+    }
 
     if (OPT_ISSET(ops,'Z')) {
 	int len;
@@ -2478,7 +2491,7 @@ bin_fg(char *name, char **argv, Options ops, int func)
 
     if ((func == BIN_FG || func == BIN_BG) && !jobbing) {
 	/* oops... maybe bg and fg should have been disabled? */
-	zwarnnam(name, "no job control in this shell.");
+	zwarnnam(name, "no job control in this shell");
 	return 1;
     }
 
@@ -2503,10 +2516,12 @@ bin_fg(char *name, char **argv, Options ops, int func)
          * will prevent zexit from complaining about stopped jobs */
 	stopmsg = 2;
     if (!*argv) {
+	if (disown_all) {
+	    firstjob = 0;
 	/* This block handles all of the default cases (no arguments).  bg,
 	fg and disown act on the current job, and jobs and wait act on all the
 	jobs. */
- 	if (func == BIN_FG || func == BIN_BG || func == BIN_DISOWN) {
+	} else if (func == BIN_FG || func == BIN_BG || func == BIN_DISOWN) {
 	    /* W.r.t. the above comment, we'd better have a current job at this
 	    point or else. */
 	    if (curjob == -1 || (jobtab[curjob].stat & STAT_NOPRINT)) {
@@ -2594,7 +2609,7 @@ bin_fg(char *name, char **argv, Options ops, int func)
 	}
 	/* The only type of argument allowed now is a job spec.  Check it. */
 	job = (*argv) ? getjob(*argv, name) : firstjob;
-	firstjob = -1;
+	firstjob = (disown_all && job <= maxjob) ? job + 1 : -1;
 	if (job == -1) {
 	    retval = 127;
 	    break;
@@ -2602,6 +2617,8 @@ bin_fg(char *name, char **argv, Options ops, int func)
 	jstat = oldjobtab ? oldjobtab[job].stat : jobtab[job].stat;
 	if (!(jstat & STAT_INUSE) ||
 	    (jstat & STAT_NOPRINT)) {
+	    if (disown_all)
+		continue;
 	    if (!isset(POSIXBUILTINS))
 		zwarnnam(name, "%s: no such job", *argv);
 	    unqueue_signals();
@@ -2648,12 +2665,20 @@ bin_fg(char *name, char **argv, Options ops, int func)
 	    }
 	    /* It's time to shuffle the jobs around!  Reset the current job,
 	    and pick a sensible secondary job. */
-	    if (curjob == job) {
+	    if (func != BIN_BG && curjob == job) {
 		curjob = prevjob;
-		prevjob = (func == BIN_BG) ? -1 : job;
+		prevjob = job;
 	    }
-	    if (prevjob == job || prevjob == -1)
+	    if (prevjob == job) {
+		int saved_thisjob = thisjob;
+		if (func != BIN_BG && curjob != -1)
+		    /* Exclude this job from setprevjob() consideration. */
+		    thisjob = job;
 		setprevjob();
+		thisjob = saved_thisjob;
+	    } else if (prevjob == -1) {
+		setprevjob();
+	    }
 	    if (curjob == -1) {
 		curjob = prevjob;
 		setprevjob();
@@ -2854,8 +2879,9 @@ bin_kill(char *nam, char **argv, UNUSED(Options ops), UNUSED(int func))
 				    }
 			    }
 #if defined(SIGRTMIN) && defined(SIGRTMAX)
-			    if (sig > SIGCOUNT && (sig = rtsigno(signame))) {
-				printf("%d\n", sig);
+			    int rtsig;
+			    if (sig > SIGCOUNT && (rtsig = rtsigno(signame))) {
+				printf("%d\n", rtsig);
 			    } else
 #endif
 			    if (sig > SIGCOUNT) {
@@ -2866,6 +2892,7 @@ bin_kill(char *nam, char **argv, UNUSED(Options ops), UNUSED(int func))
 				printf("%d\n", sig);
 			} else {
 			    if (*signame) {
+				signame = casemodify(*argv, CASMOD_UPPER);
 				zwarnnam(nam, "unknown signal: SIG%s",
 					 signame);
 				returnval++;
@@ -3027,7 +3054,7 @@ bin_kill(char *nam, char **argv, UNUSED(Options ops), UNUSED(int func))
 		    killjb(jobtab + p, SIGCONT);
 	    }
 	} else if (!isanum(*argv)) {
-	    zwarnnam("kill", "illegal pid: %s", *argv);
+	    zwarnnam("kill", "invalid pid: %s", *argv);
 	    returnval++;
 	} else {
 	    int pid = atoi(*argv);

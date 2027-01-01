@@ -38,6 +38,10 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 
+#ifdef SO_BINDTODEVICE
+#include <net/if.h>
+#endif
+
 #ifdef HAVE_BIND_NETDB_H
 /*
  * On systems where we're using -lbind, this has more definitions
@@ -81,8 +85,9 @@ union tcp_sockaddr {
 
 typedef struct tcp_session *Tcp_session;
 
-#define ZTCP_LISTEN  1
-#define ZTCP_INBOUND 2
+#define ZTCP_LISTEN   1
+#define ZTCP_INBOUND  2
+#define ZTCP_SHUTDOWN 4
 #define ZTCP_ZFTP    16
 
 struct tcp_session {

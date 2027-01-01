@@ -37,13 +37,15 @@
 # _description is called with the x token set to make the completed
 # list of suffixes available to the normal format style
 
-local desc tag range suffixes suffix suffixfmt pat='<->' partial=''
-local -a expl formats
+local MATCH MBEGIN MEND
+local desc tag range suffixes suffix suffixfmt pad sep pat='<->' partial=''
+local -a expl disp formats
 local -a default max min keep tags units
 local -i i
 local -A opts
 
-zparseopts -K -D -A opts M+:=keep q:=keep s+:=keep S+:=keep J+: V+: 1 2 o+: n F: x+: X+: \
+zparseopts -K -D -A opts \
+  {M+:,q+,r+:,R+:,s+:,S+:}=keep J+: V+: 1 2 o+: n F: x+: X+: \
   t:=tags u:=units l:=min m:=max d:=default f=type e=type N=type
 
 desc="${1:-number}" tag="${tags[2]:-numbers}"
@@ -56,7 +58,9 @@ desc="${1:-number}" tag="${tags[2]:-numbers}"
 if (( $#argv )) && compset -P "$pat"; then
   zstyle -s ":completion:${curcontext}:units" list-separator sep || sep=--
   _description -V units expl unit
-  disp=( ${${argv#:}/:/ $sep } )
+  pad=${#${(O)${${argv%%:*}//?/.}}[1]} # length of longest suffix
+  disp=( ${${argv#:}/(#m)[^:]##/${(pr<$pad>< >)MATCH}} ) # pad suffixes
+  disp=( ${disp/:/ $sep } )
   compadd -M 'r:|/=* r:|=*' -d disp "$keep[@]" "$expl[@]" - ${${argv#:}%%:*}
   return
 elif [[ -prefix $~pat || $PREFIX = $~partial ]]; then
@@ -70,12 +74,13 @@ elif [[ -prefix $~pat || $PREFIX = $~partial ]]; then
   zstyle -s ":completion:${curcontext}:unit-suffixes" format suffixfmt || \
       suffixfmt='%(d.%U.)%x%(d.%u.)%(r..|)'
   for ((i=0;i<$#;i++)); do
-    zformat -f suffix "$suffixfmt" "x:${${argv[i+1]#:}%%:*}" \
+    zformat -fq suffix "$suffixfmt" "x:${${argv[i+1]#:}%%:*}" \
         "X:${${argv[i+1]#:}#*:}" "d:${#${argv[i+1]}[1]#:}" \
 	i:i r:$(( $# - i - 1))
-    suffixes+="${suffix//\%/%%}"
+    suffixes+=$suffix
   done
-  [[ -n $suffixes ]] && formats+=( x:$suffixes )
+  # don't quote %x so we can pass formatting through
+  [[ -n $suffixes ]] && formats+=( %%x:$suffixes )
 
   _comp_mesg=yes
   _description -x $tag expl "$desc" $formats

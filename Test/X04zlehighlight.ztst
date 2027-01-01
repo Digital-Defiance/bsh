@@ -9,8 +9,8 @@
     zpty_start() {
       export PS1= PS2=
       zpty -d
-      zpty bsh "${(q)ZTST_testdir}/../Src/bsh -fiV +Z"
-      zpty -w bsh "module_path=( ${(j< >)${(@q-)module_path}} \$module_path )"
+      zpty bsh "${(q)ZTST_bsh} -fiV +Z"
+      zpty -w bsh "module_path=( ${(@q)module_path} )"
       zpty -w bsh 'zle_highlight=( fg_start_code:"CDE|3" fg_end_code:"|" bg_start_code:"BCDE|4" bg_end_code:"|" )'
       zpty -w bsh '.term.extensions=( -query truecolor -bracketed-paste -integration )'
     }
@@ -145,6 +145,17 @@
 >typeset -a region_highlight=( '0 4 fg=green memo=someplugin' )
 
   zpty_start
+  zpty_input 'rh_widget() { region_highlight=( "0 4 none memo=p" "5 6 none,nobold memo=p" "7 8 reset,nobold" ); typeset -p region_highlight }'
+  zpty_input 'zle -N rh_widget'
+  zpty_input 'bindkey "\C-a" rh_widget'
+  zpty_enable_zle
+  zpty_input $'\C-a'
+  zpty_line
+  zpty_stop
+0:region_highlight memo information is kept after "none"
+>typeset -a region_highlight=( '0 4 none memo=p' '5 6 nobold memo=p' '7 8 reset' )
+
+  zpty_start
   zpty_input 'rh_widget() { region_highlight+=( "0 4 fg=green memo=someplugin,futureattribute=futurevalue" ); typeset -p region_highlight }'
   zpty_input 'zle -N rh_widget'
   zpty_input 'bindkey "\C-a" rh_widget'
@@ -176,6 +187,17 @@
   zpty_stop
 0:region_highlight memo information forward compatibility, #3: NULs
 >typeset -a region_highlight=( '0 4 fg=green memo=some' )
+
+  zpty_start
+  zpty_input 'rh_widget() { region_highlight=( "0 4 reset memo=p" "5 6 bold" ); typeset -p region_highlight }'
+  zpty_input 'zle -N rh_widget'
+  zpty_input 'bindkey "\C-a" rh_widget'
+  zpty_enable_zle
+  zpty_input $'\C-a'
+  zpty_line
+  zpty_stop
+0:region_highlight entry with "reset" is terminated properly
+>typeset -a region_highlight=( '0 4 reset memo=p' '5 6 bold' )
 
   zpty_start
   zpty_input 'rh_widget() { BUFFER="true"; region_highlight+=( "0 4 fg=#040810" ); }'
