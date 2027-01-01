@@ -1,3 +1,6 @@
+2026-12-31  Jessica (Digital-Defiance)  <jessica@digitaldefiance.org>
+        * Merge upstream zsh master (18f20ffe5) into bsh, preserving bsh
+        changes.  Bump version to 5.14.13.
 2026-05-30  Jessica (Digital-Defiance)  <jessica@digitaldefiance.org>
 
         * Config/version.mk: align `bsh --version` with release tag (5.14.11

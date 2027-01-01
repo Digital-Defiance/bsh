@@ -1,3 +1,14 @@
+bsh-shell (5.14.13-1) noble; urgency=medium
+
+  * Sync with upstream zsh master (18f20ffe5, 405 commits since the fork
+    point), keeping all bsh changes (BrightDate builtins and parameters,
+    BrightLink, files module extensions).  Adds the sleep and nearcolor
+    modules, zle highlight groups, terminal capability tracking, POSIX
+    real-time signal support in kill/trap, and many upstream fixes.
+  * No change to the bundled brightdate-rust (v0.5.7).
+
+ -- Jessica Mulein <jessica@digitaldefiance.org>  Thu, 31 Dec 2026 17:26:18 -0800
+
 bsh-shell (5.14.12-1) noble; urgency=medium
 
   * Align Config/version.mk with release tag (5.14.11 reported 5.14.10 in

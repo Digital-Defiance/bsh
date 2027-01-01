@@ -5,6 +5,15 @@ CHANGES FROM PREVIOUS VERSIONS OF BSH
 
 Note also the list of incompatibilities in the README file.
 
+Changes since 5.14.12
+---------------------
+bsh has been synchronised with upstream zsh master (18f20ffe5).  All
+upstream changes since the fork point are included, among them the
+bsh/sleep and bsh/nearcolor modules, highlight groups and terminal
+capability tracking in ZLE, and POSIX real-time signal support in kill and
+trap.  See the upstream items below.  BrightDate and BrightLink features are
+unchanged.
+
 Changes since 5.11.2
 ---------------------
 
